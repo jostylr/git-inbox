@@ -15,6 +15,7 @@ import Foundation
       }
       let service = LocalMerge(root: root)
       let plan = try service.plan(item)
+      if let match = plan.matching { print("EXACT MATCH", match.commit, match.fileCount) }
       print(plan.history)
       for b in plan.branches {
         print("REVIEW", b.spec.repo, b.diff)
@@ -22,9 +23,16 @@ import Foundation
       }
       if args[3] == "preview" { return }
       if args[3] == "stale" { try Data([32]).appendTo(item.url) }
+      if args[3] == "edit-after-preview" {
+        let path = root.appendingPathComponent(plan.primary.id).appendingPathComponent("base")
+        try Data("new local edit".utf8).write(to: path)
+      }
       let result =
         try args[3] == "save"
-        ? service.saveBranch(plan) : service.apply(plan, deleteBranches: args[3] == "delete")
+        ? service.saveBranch(plan)
+        : service.apply(
+          plan, deleteBranches: args[3] == "delete",
+          reconcile: ["reconcile", "edit-after-preview"].contains(args[3]))
       print(result)
       try item.respond(result)
     } catch {

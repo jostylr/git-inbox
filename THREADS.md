@@ -34,7 +34,7 @@ Git Inbox captures current local commit IDs. The app checks the group, merges co
 
 Use a separate local clone if authorized to make commits and the sandbox blocks branch creation in the original repository. If there is already a working clone, use it. Otherwise clone the original local main into a fresh writable directory with `git clone --no-local --single-branch --branch main "$target" "$copy"`. Set the two paths explicitly. Never overwrite an existing folder. A clone excludes uncommitted changes. Check for work in the original and transfer only changes in scope. Do not include unrelated files or secrets.
 
-Select the original checkout on local main as the target. The app requires compatible history and a conflict-free committed merge preview for both approval choices, including **Save as local branch**. If the original is on a different branch or in use, preserve it and locate its main checkout. Resolve committed conflicts in the clone. For edits in the original, prefer saving as a branch until those edits are accounted for.
+Select the original checkout on local main as the target. The app requires compatible history and a conflict-free committed merge preview for both approval choices, including **Save as local branch**. If the original is on a different branch or in use, preserve it and locate its main checkout. Resolve committed conflicts in the clone. For a single review, Git Inbox 0.8 can recognize when the original files already match one submitted commit. Ask the user to check the displayed revision and **Remaining changes** before choosing **Merge and reconcile matching local edits**. This approval saves a recovery copy, applies the remaining delta and adds the history entry. If there is no exact match, preserve the edits and prefer saving as a branch. Do not clear the checkout to force a match.
 
 Commit the intended changes in the clone. The clone’s own main or a detached HEAD also works. Keep any existing committed work on its current ref. Inspect the diff and tests before submitting. Run **one** of the following from the original repository root, replacing the example paths. The first command creates the bundle for you. The second accepts a bundle already made by the thread. Use the queue that answered the connection check below. Append `--shared` if only the shared queue answered.
 
@@ -48,7 +48,7 @@ python3 "$inbox" review . --from-clone /path/to/working-clone \
 ```sh
 python3 "$inbox" review . --bundle /path/to/review.bundle \
   --thread "Review Paper Materials" --title "Revise the draft" \
-  --description-file /path/to/description.md --shared
+  --description-file /path/to/description.md
 ```
 
 If the working directory is the clone, replace the positional dot with the **original repository path**. The helper uses the current clone branch or detached HEAD. Use `--branch NAME` to select another branch in the clone. For an existing bundle, include just one local branch or HEAD. One way to make it from the clone is `git bundle create /path/to/review.bundle HEAD ^origin/main` if origin/main is the original base. The target needs the prerequisite commits. For grouped requests, add `--include-clone TARGET CLONE` or `--include-bundle TARGET FILE` per component. The primary is still last.

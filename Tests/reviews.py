@@ -202,3 +202,77 @@ with tempfile.TemporaryDirectory(dir=Path('.build').resolve(),prefix='reviews-')
     run(t,'keep')
     assert git(parent,'rev-parse','HEAD:section')==h and git(child,'rev-parse','HEAD')==h
     print('PASS grouped clone bundle and automatic submodule pointer',flush=True)
+
+    dest=init('reconcile')
+    write(dest,'.gitignore','*.pdf\n*.cache\n')
+    base=write(dest,'old','old chapter')
+    copy=clone_repo(dest)
+    for folder in (copy,dest):
+        (folder/'base').write_text('matching chapter')
+        (folder/'old').unlink()
+        (folder/'renamed').write_text('new chapter')
+        (folder/'new.pdf').write_bytes(b'\0PDF')
+    git(copy,'add','-f','base','old','renamed','new.pdf')
+    git(copy,'commit','-qm','Rename and edit chapters')
+    mid=git(copy,'rev-parse','HEAD')
+    tip=write(copy,'base','later fixes')
+    ticket=bundle_request(dest,copy)
+    (dest/'build.cache').write_text('private cache')
+    assert 'EXACT MATCH '+mid in run(ticket,'preview')
+    run(ticket,'keep','tracked edits')
+    missing(dest,tip)
+    print('PASS review recognizes one exact intermediate tree and requires special approval',flush=True)
+
+    def blocked():
+        run(ticket,'reconcile','No exact match')
+        assert git(dest,'rev-parse','HEAD')==base and not (dest/'HISTORY.md').exists()
+        missing(dest,tip)
+
+    (dest/'new.pdf').write_bytes(b'\0different')
+    blocked()
+    assert (dest/'new.pdf').read_bytes()==b'\0different'
+    (dest/'new.pdf').write_bytes(b'\0PDF')
+    (dest/'extra').write_text('not part of this review')
+    blocked()
+    (dest/'extra').unlink()
+    (dest/'renamed').chmod(0o755)
+    blocked()
+    (dest/'renamed').chmod(0o644)
+    (dest/'renamed').unlink()
+    (dest/'renamed').symlink_to(copy/'renamed')
+    blocked()
+    (dest/'renamed').unlink()
+    (dest/'renamed').write_text('new chapter')
+    print('PASS refuses mismatched ignored files, extra files, mode changes and symlinks',flush=True)
+    git(dest,'add','base')
+    staged=git(dest,'write-tree')
+    blocked()
+    assert git(dest,'write-tree')==staged
+    git(dest,'restore','--staged','base')
+    run(ticket,'edit-after-preview','Review changed')
+    assert (dest/'base').read_text()=='new local edit'
+    (dest/'base').write_text('matching chapter')
+    print('PASS staged edits and changes after preview stay untouched',flush=True)
+
+    oldindex=(dest/'.git/index').read_bytes()
+    ref_lock=dest/'.git/refs/heads/main.lock'
+    ref_lock.touch()
+    run(ticket,'reconcile','Recovery:')
+    ref_lock.unlink()
+    assert git(dest,'rev-parse','HEAD')==base and (dest/'base').read_text()=='matching chapter'
+    assert not (dest/'HISTORY.md').exists() and not (dest/'.git/index.lock').exists()
+    assert (dest/'.git/index').read_bytes()==oldindex
+    print('PASS blocked main update restores matching tree and preserves index',flush=True)
+    result=run(ticket,'reconcile')
+    assert 'Reconciled '+mid[:10] in result
+    assert git(dest,'rev-parse','HEAD^2')==tip
+    assert git(dest,'diff','--name-only',tip,'HEAD')=='HISTORY.md'
+    assert not git(dest,'status','--porcelain')
+    assert (dest/'build.cache').read_text()=='private cache'
+    backups=list((dest/'.git').glob('inbox-*'))
+    assert len(backups)==2
+    for backup in backups:
+        assert (backup/'original.index').read_bytes()==oldindex
+        assert git(dest,'rev-parse','refs/git-inbox/backups/'+backup.name)==mid
+        assert (backup/'matching.patch').stat().st_size>0
+    print('PASS later changes and history applied with recoverable original contents and staging',flush=True)
