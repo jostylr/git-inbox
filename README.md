@@ -185,4 +185,4 @@ scripts/test-ui.sh
 
 The integration tests use disposable local repositories under `.build` and check dry runs against a local bare repository. They also push to a private temporary bare repository and verify the destination. Tests never contact GitHub. The UI smoke test renders sample views and checks both queues, receipts and directory safety using disposable folders. The Python tests simulate a workspace write denial and check the fallback.
 
-See [RELEASE.md](RELEASE.md) for source export, signing and distribution.
+The [source on GitHub](https://github.com/jostylr/git-inbox) is available under the [MIT License](LICENSE). See [RELEASE.md](RELEASE.md) for macOS app distribution.

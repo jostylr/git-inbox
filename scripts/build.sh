@@ -20,7 +20,7 @@ else
 fi
 helpers="$working/Contents/Resources/Helpers"
 mkdir -p "$helpers/codex/git-inbox/agents"
-cp request.py request-batch.py inbox.py Install-Git-Inbox.command THREADS.md README.md RELEASE.md "$helpers/"
+cp request.py request-batch.py inbox.py Install-Git-Inbox.command THREADS.md README.md RELEASE.md LICENSE "$helpers/"
 cp codex/global-instructions.md "$helpers/codex/"
 cp codex/git-inbox/SKILL.md "$helpers/codex/git-inbox/"
 cp codex/git-inbox/agents/openai.yaml "$helpers/codex/git-inbox/agents/"
