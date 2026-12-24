@@ -1,0 +1,81 @@
+"""Isolated local Git remotes, no GitHub access."""
+from pathlib import Path
+import json
+import os
+import subprocess as sp
+import tempfile
+import uuid
+
+binary = Path(".build/batch-check").resolve()
+with tempfile.TemporaryDirectory(prefix="batch-test-",dir=Path(".build").resolve()) as t:
+    root = Path(t)
+    queue = root/"queue"
+    queue.mkdir(mode=0o700)
+    env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file")
+    for name in ["one","two","three"]:
+        repo = root/"repos"/"sample"/name
+        repo.mkdir(parents=True)
+        dest = str(repo)+".git"
+        def git(*args):
+            return sp.check_output(["git","-c","user.name=Test","-c","user.email=test@example.invalid",*args],cwd=repo,env=env).decode().strip()
+        git("init","-q","-b","main")
+        git("init","-q","--bare","-b","main",dest)
+        git("commit","-qm","base","--allow-empty")
+        git("remote","add","origin",dest)
+        git("push","-q","origin","main")
+        base=git("rev-parse","HEAD")
+        (repo/"sample").write_text(name)
+        git("add","sample")
+        git("commit","-qm","local edit")
+        ticket=dict(repo="sample/"+name,branch="main",head=git("rev-parse","HEAD"),files=[],message="",
+                    action="push-dry-run",guided=False,expectedTarget=dest,expectedBase=base)
+        (queue/(str(uuid.uuid4())+".json")).write_text(json.dumps(ticket))
+    import sys
+    from types import SimpleNamespace
+    sys.path.insert(0, str(Path.cwd()))
+    import inbox
+    inbox.ROOT = root/"repos"
+    inbox.QUEUE = root/"reviews"
+    for name in ["first", "primary"]:
+        repo = inbox.ROOT/name
+        repo.mkdir()
+        git("init","-qb","main")
+        git("config","user.name","Test")
+        git("config","user.email","test@example.invalid")
+        git("config","commit.gpgsign","false")
+        git("config","core.hooksPath",str(root/"no-hooks"))
+        git("commit","-qm","base","--allow-empty")
+        git("switch","-qc","feature/navigation")
+        (repo/"edit").write_text(name+" change")
+        git("add","edit")
+        git("commit","-qm","Add keyboard navigation")
+    req = inbox.submit(SimpleNamespace(command="review",primary=repo,branch=None,
+        include=[(inbox.ROOT/"first","feature/navigation")],thread="Calendar",title="Keyboard navigation",
+        description="Support arrow keys",shared=False))
+    inbox.QUEUE = root/"packaged"
+    git("clone","--quiet","--no-local",str(repo),str(inbox.ROOT/"destination"))
+    repo=inbox.ROOT/"destination"
+    git("config","user.name","Test")
+    git("config","user.email","test@example.invalid")
+    git("config","core.hooksPath",str(root/"no-hooks"))
+    git("switch","-q","main")
+    git("clone","--quiet","--no-local",str(repo),str(root/"separate"))
+    source=repo
+    repo=root/"separate"
+    (repo/"packaged").write_text("packaged text")
+    git("add","packaged")
+    git("commit","-qm","Add bundled edit")
+    packed=inbox.submit(SimpleNamespace(command="review",primary=source,branch=None,from_clone=repo,
+        include=[],thread="Calendar",title="Packaged change",description="Test import",shared=False))
+    repo=inbox.ROOT/"primary"
+    sp.run([binary],cwd=root,env=env,check=True)
+
+    assert inbox.decision(packed.stem,False).startswith("Saved local branch")
+    inbox.QUEUE=root/"reviews"
+    assert inbox.decision(req.stem,False).startswith("Merged into main")
+    assert (repo/"HISTORY.md").read_text().count("Add keyboard navigation")==2
+    for name in ["first", "primary"]:
+        repo=inbox.ROOT/name
+        assert git("branch","--show-current")=="main"
+        assert not git("branch","--list","feature/navigation")
+    print("PASS thread helper reads the app receipt and confirms local cleanup")
