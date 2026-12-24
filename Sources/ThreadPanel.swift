@@ -45,8 +45,9 @@ extension Inbox {
       }
       do {
         try validateThread(item)
+        let root = try folder(for: item.url.deletingLastPathComponent()).root
         let result: (MergePlan?, String?) = try await Task.detached(priority: .userInitiated) {
-          let service = LocalMerge()
+          let service = LocalMerge(root: root)
           if let approval {
             if saveOnly { return (nil, try service.saveBranch(approval)) }
             let text = try service.apply(approval, deleteBranches: remove, reconcile: reconcile) {
@@ -62,6 +63,13 @@ extension Inbox {
         if let status = result.1 {
           reset()
           notice = status
+          if !saveOnly {
+            for member in item.message.members {
+              if let location = try? RepoLocation.resolve(member.repo, from: root) {
+                syncFeedback[location] = nil
+              }
+            }
+          }
           do {
             try self.checkDirectory(item.url.deletingLastPathComponent())
             try item.respond(status)
@@ -87,7 +95,8 @@ extension Inbox {
       }
       do {
         try validateThread(item)
-        let patch = try await Task.detached { try LocalMerge().commitDiff(b, c) }.value
+        let root = try folder(for: item.url.deletingLastPathComponent()).root
+        let patch = try await Task.detached { try LocalMerge(root: root).commitDiff(b, c) }.value
         diffTitle = c.short + " · " + c.subject
         threadDiff = patch
       } catch { self.error = error.localizedDescription }
@@ -158,10 +167,15 @@ struct ThreadRow: View {
       if alert {
         Text(verbatim: q.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
       } else {
-        Text(verbatim: q.thread + " · " + (q.members.last?.repo ?? "")).foregroundStyle(.secondary)
+        Text(verbatim: q.thread + " · " + (box.label(q.members.last?.repo ?? "", in: item.url)))
+          .foregroundStyle(.secondary)
         if q.members.count > 1 {
-          Text(verbatim: "Includes " + q.members.dropLast().map { $0.repo }.joined(separator: ", "))
-            .font(.caption).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+          Text(
+            verbatim: "Includes "
+              + q.members.dropLast().map { box.label($0.repo, in: item.url) }.joined(
+                separator: ", ")
+          )
+          .font(.caption).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
         Text(verbatim: q.text).lineLimit(2)
       }
@@ -182,7 +196,7 @@ struct ThreadRow: View {
         }
       }
       Text(
-        verbatim: (item.url.deletingLastPathComponent().path == box.shared?.path
+        verbatim: (box.isShared(item.url)
           ? "Shared inbox · " : "") + q.localDate + " · "
           + String(item.url.deletingPathExtension().lastPathComponent.prefix(8))
       ).font(.caption).foregroundStyle(.secondary)
@@ -304,7 +318,7 @@ struct ThreadPanel: View {
   func branch(_ b: BranchPlan, plan: MergePlan) -> some View {
     VStack(alignment: .leading, spacing: 7) {
       HStack {
-        Text(verbatim: b.id).font(.headline).textSelection(.enabled)
+        Text(verbatim: box.label(b.id, in: item.url)).font(.headline).textSelection(.enabled)
         if plan.primary.id == b.id { Text("PRIMARY").font(.caption2.bold()).foregroundStyle(.teal) }
         Spacer()
         if !b.diff.isEmpty {

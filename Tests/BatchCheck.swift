@@ -85,7 +85,7 @@ import Foundation
     branches.openThread(thread, approval: proposed)
     try await idle()
     precondition(branches.atHome && branches.gitCount == 0 && branches.history.count == 1)
-    precondition(branches.recentMerges == ["first", "primary"])
+    precondition(branches.recentMerges.map(\.name) == ["first", "primary"])
     precondition(Inbox(queue: branches.queue).recentMerges == branches.recentMerges)
     print("PASS recent merges survive restart in component-first order")
     print("PASS review to commit patch to grouped merge in the app model")
@@ -140,7 +140,12 @@ import Foundation
     }
     quick.startSync("ahead")
     try await settle()
-    precondition(quick.notice.contains("Up to date"))
+    precondition(
+      quick.notice.hasPrefix("Synced · ahead · main") && quick.notice.contains("Up to date"))
+    precondition(quick.syncFeedback[RepoLocation(root: Repository.root, name: "ahead")] == "Synced")
+    quick.startSync("first")
+    precondition(quick.error.contains("No remote configured") && quick.pending.isEmpty)
+    print("PASS visible sync success and missing remote without a failed ticket")
     print("PASS pull-only never publishes, explicit sync tests and verifies a push, repeat is idle")
     try await request("behind", .fetch)
     precondition(quick.notice.contains("1 behind") && quick.pending.isEmpty)
@@ -188,5 +193,50 @@ import Foundation
     quick.startSync("wrong-branch")
     precondition(!quick.error.isEmpty && !quick.busy && quick.pending.isEmpty)
     print("PASS recent shortcut refuses a different checkout")
+
+    let config = root.appendingPathComponent("user/.config/git-inbox/settings.json")
+    let workspace = try Workspace.load(config)
+    Workspace.current = workspace
+    let multi = Inbox()
+    guard multi.pending.count == 2, multi.requests.count == 1 else {
+      throw Issue("Unexpected multi-folder queue " + multi.warning)
+    }
+    let labels = Set(multi.pending.map { multi.label($0.proposal.repo, in: $0.url) })
+    precondition(labels == ["Team › sample", "Personal › sample"])
+    let grouped = multi.requests[0]
+    for t in multi.pending {
+      let owner = try multi.folder(for: t.url.deletingLastPathComponent())
+      let draft = owner.root.appendingPathComponent("sample/draft")
+      try owner.root.lastPathComponent.write(to: draft, atomically: true, encoding: .utf8)
+      multi.run(t)
+      while multi.busy { try await Task.sleep(nanoseconds: 25_000_000) }
+      guard multi.review?.detail.contains("+" + owner.root.lastPathComponent) == true else {
+        throw Issue("Ticket used the wrong folder. " + multi.error)
+      }
+      try fm.removeItem(at: draft)
+      multi.finish(t, "Dismissed")
+    }
+    print("PASS real helper tickets preview the correct same-name checkout")
+    Workspace.current = Workspace(root: workspace.roots[1], owners: [])
+    multi.folders = InboxFolder.configured()
+    multi.refresh()
+    multi.openThread(grouped)
+    while multi.busy { try await Task.sleep(nanoseconds: 25_000_000) }
+    precondition(multi.mergePlan == nil && multi.error.contains("no longer allowed"))
+    multi.reset()
+    Workspace.current = workspace
+    multi.folders = InboxFolder.configured()
+    multi.refresh()
+    multi.openThread(grouped)
+    while multi.busy { try await Task.sleep(nanoseconds: 25_000_000) }
+    guard let plan = multi.mergePlan, plan.branches.count == 2 else { throw Issue(multi.error) }
+    multi.openThread(grouped, approval: plan)
+    while multi.busy { try await Task.sleep(nanoseconds: 25_000_000) }
+    guard multi.gitCount == 0, multi.recentMerges.count == 2 else { throw Issue(multi.error) }
+    precondition(
+      multi.recentMerges.map { multi.label($0) } == ["Team › sample", "Personal › sample"])
+    print(
+      "PASS removed root blocks review, restoring it preserves requests and separate recent shortcuts"
+    )
   }
 }

@@ -40,7 +40,7 @@ struct Proposal: Codable, Equatable {
           !["", ".", "..", ".git"].contains($0.lowercased())
         }
     }
-    guard relative(repo), plain(branch), !branch.isEmpty, !branch.hasPrefix("-"),
+    guard repo == "." || relative(repo), plain(branch), !branch.isEmpty, !branch.hasPrefix("-"),
       head.isEmpty
         || head.range(of: #"^([a-f0-9]{40}|[a-f0-9]{64})$"#, options: .regularExpression) != nil,
       files.count <= 1000, Set(files).count == files.count, files.allSatisfy(relative),
@@ -106,8 +106,11 @@ struct Repository {
   init(_ proposal: Proposal, root: URL = root) throws {
     try proposal.validate()
     q = proposal
-    boundary = root.resolvingSymlinksInPath()
-    path = boundary.appendingPathComponent(q.repo)
+    guard Workspace.available(root.path) else {
+      throw Issue("Repository folder is unavailable or was redirected.")
+    }
+    boundary = root
+    path = RepoLocation(root: root, name: q.repo).url
     guard path.resolvingSymlinksInPath().path == path.path,
       fm.fileExists(atPath: path.appendingPathComponent(".git").path)
     else { throw Issue("Missing repository or indirect path.") }
@@ -250,7 +253,14 @@ struct Repository {
     let patch = try git(diff + ["--cached", "--patch"], index: idx)
     return Review(tree: tree, target: "", summary: summary, detail: patch)
   }
+  func requireOrigin() throws {
+    let remotes = try git(["remote"]).split(separator: "\n")
+    guard remotes.contains("origin") else {
+      throw Issue(remotes.isEmpty ? "No remote configured" : "No origin remote configured")
+    }
+  }
   private func origin() throws -> String {
+    try requireOrigin()
     guard
       try line(["config", "--type=bool", "--default=false", "--get", "remote.origin.mirror"])
         == "false"

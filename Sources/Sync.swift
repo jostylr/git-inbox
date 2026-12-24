@@ -12,15 +12,19 @@ struct SyncOutcome {
   let status: String
   var next: Proposal?
   var problem: String?
+  var synced = false
 }
 
 extension Repository {
-  static func syncProposal(_ name: String, requireMain: Bool) throws -> Proposal {
+  static func syncProposal(_ name: String, requireMain: Bool, root: URL = Repository.root) throws
+    -> Proposal
+  {
     let probe = try Repository(
       Proposal(
         repo: name, branch: "main",
-        head: String(repeating: "0", count: 40), message: "", action: .sync, files: []))
+        head: String(repeating: "0", count: 40), message: "", action: .sync, files: []), root: root)
     try probe.checkLayout()
+    try probe.requireOrigin()
     let ref = try probe.line(["symbolic-ref", "HEAD"])
     guard ref.hasPrefix("refs/heads/"), !requireMain || ref == "refs/heads/main" else {
       throw Issue("Check out main before syncing this merge.")
@@ -45,7 +49,8 @@ extension Repository {
       guard let step = try next(after: initial, result: status) else {
         let same = try cachedAfterFetch() == q.head
         return SyncOutcome(
-          status: status + (same ? " · Up to date" : " · Local commits kept. No pull or push."))
+          status: status + (same ? " · Up to date" : " · Local commits kept. No pull or push."),
+          synced: same)
       }
       let repo = try Repository(step, root: boundary)
       guard let base = step.expectedBase,
@@ -69,7 +74,7 @@ extension Repository {
         guard try line(["rev-parse", "HEAD"]) == base else {
           throw Issue("Check the updated branch.")
         }
-        return SyncOutcome(status: status)
+        return SyncOutcome(status: status, synced: true)
       }
       guard q.action == .sync, step.action == .dryRun else { throw Issue("Unexpected sync step.") }
       let pointers = try git(diff + ["--raw", base, q.head, "--"])
@@ -94,7 +99,7 @@ extension Repository {
       progress(status + "\nPushing and verifying…")
       try ticket.checkPending()
       status += " · " + (try publisher.approve(final))
-      return SyncOutcome(status: status)
+      return SyncOutcome(status: status, synced: true)
     } catch {
       return SyncOutcome(
         status: status + " · Sync interrupted. Check Git before retrying.",

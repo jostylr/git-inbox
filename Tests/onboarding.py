@@ -48,3 +48,16 @@ with tempfile.TemporaryDirectory(dir=here / ".build") as d:
     path = run("-c", "import request, inbox; assert request.ROOT == inbox.ROOT; print(request.SHARED)")
     assert path.endswith("-" + hashlib.sha256(str(root).encode()).hexdigest()[:16])
     print("PASS helpers use the chosen folder, pull tickets and workspace-specific temporary queue")
+
+    other = home/"Elsewhere"
+    other.mkdir()
+    settings.write_text(json.dumps({"root": str(other), "additionalRoots": [str(repo)], "owners": []}))
+    run("request.py","fetch",repo)
+    queued = next((settings.parent/"queues").glob("*/*.json"))
+    assert json.loads(queued.read_text())["repo"] == "."
+    assert not (repo/"tmp").exists()
+    settings.write_text(json.dumps({"root": str(other), "owners": []}))
+    run("request.py","fetch",repo,success=False)
+    settings.write_text(json.dumps({"root": str(root), "additionalRoots": [str(repo)], "owners": []}))
+    run("request.py","fetch",repo,success=False)
+    print("PASS direct repository queue outside checkout, excluded and overlapping folders rejected")

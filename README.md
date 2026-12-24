@@ -1,6 +1,6 @@
 # Git Inbox
 
-Git Inbox 0.9 is a macOS menu bar app for reviewing local Git work, syncing a checkout with GitHub and receiving requests from coding assistants. Review a branch or bundle, inspect individual commits and diffs, merge a multi-repository change with its primary last, or ask a thread for more information. The red count shows threads needing attention. The yellow count shows Git requests.
+Git Inbox 0.10 is a macOS menu bar app for reviewing local Git work, syncing a checkout with GitHub and receiving requests from coding assistants. Review a branch or bundle, inspect individual commits and diffs, merge a multi-repository change with its primary last, or ask a thread for more information. The red count shows threads needing attention. The yellow count shows Git requests.
 
 ## Get started
 
@@ -13,12 +13,14 @@ open build/GitInbox.app
 
 The local build is ad hoc signed for this Mac. Move the app to its final location before enabling Codex integration. Quit any earlier copy. Click the tray icon.
 
-1. Choose a trusted parent folder containing your repositories. Each repository must be a subfolder. Use a dedicated folder, outside any repository. Settings are stored in `~/.config/git-inbox/settings.json`.
+1. Use **Add folders…** to select one or more trusted parent folders or individual repositories. A parent includes all checkouts below it. Choose non-overlapping folders. Settings are stored in `~/.config/git-inbox/settings.json`. The original 0.9 folder and allowed owners carry over automatically.
 2. For GitHub operations enter your GitHub username and any trusted organization names, separated by commas. An empty list enables local work only. Configure GitHub SSH and verify its host key separately. Use a single matching fetch and push URL such as `git@github.com:example-org/project.git`. Only use trusted repositories, since Git can run their configured helpers.
 3. Optionally select **Install or update Codex instructions**. This adds a managed section to `~/.codex/AGENTS.md` and installs the workflow under `~/.agents/skills/git-inbox`. Unrelated instructions stay intact. The installer recognizes unmodified 0.8 guidance and refuses conflicting customizations. Run setup again if you move the app.
 4. Save settings. The gear button reopens setup. Run `python3 -B "$D/inbox.py" ping` to verify communication after defining the helper location below. The app must stay open. It installs no login item, background service, Git hooks or global Git settings.
 
-The app checks `<repository folder>/tmp/git-inbox` and the private shared queue every three seconds. Switching folders switches both queues. For upgrades, the original `~/ai-repos` location retains its existing queues. Old tickets remain with their original folder. No Git operations run just because a request appears.
+The app checks each folder’s queues every three seconds and shows one combined inbox. The folder name distinguishes same-named repositories. To stop watching a folder, click its minus button and save settings. No repository, ticket or history is deleted. Add the folder again to resume. A grouped review that references a removed folder cannot run.
+
+Parent folders use `<folder>/tmp/git-inbox`. Directly selected repositories use `~/.config/git-inbox/queues/<folder ID>` to avoid changing the checkout. Each folder also has a private temporary queue. No Git operations run just because a request appears. For a linked worktree or submodule, choose a parent folder that also covers its Git metadata.
 
 ## Command-line helpers
 
@@ -67,7 +69,7 @@ The decision receipt records the recovery directory inside the target's Git meta
 
 ## Thread notices
 
-**Needs attention** lists the supplied thread label, request time and what the thread needs. **Acknowledge** clears a notice. The thread can also resolve it. Reply and grant any access in the originating conversation or application. The clock shows recent outcomes. The app checks the two local queues every three seconds while idle. Thread labels are supplied by the sender. Anyone with write access to the queue can submit a request. Messages, descriptions and decisions are stored as plaintext in paired `.inbox` and `.inbox.result` files. Avoid sensitive information. The temporary queue may be cleared by macOS.
+**Needs attention** lists the supplied thread label, request time and what the thread needs. **Acknowledge** clears a notice. The thread can also resolve it. Reply and grant any access in the originating conversation or application. The clock shows recent outcomes. The app checks each configured queue every three seconds while idle. Thread labels are supplied by the sender. Anyone with write access to the queue can submit a request. Messages, descriptions and decisions are stored as plaintext in paired `.inbox` and `.inbox.result` files. Avoid sensitive information. The temporary queue may be cleared by macOS.
 
 ## Run a group of component pushes
 
@@ -91,6 +93,8 @@ The helper groups 2–64 distinct component destinations by exact dry-run ticket
 ## Sync a repository
 
 Choose **Sync** under **Recently merged** for a checkout on main, or **Sync a repository…** to choose a trusted repository and sync its current branch. Recent shortcuts come from successful merge receipts. They survive restarts, appear in component-first order and do not count as pending requests.
+
+With several folders, choose a folder from **Sync a repository…** first. A successful sync shows **Synced** with the repository and branch, and a result beside its main shortcut. These labels describe the last operation in this session. Use Sync again to recheck. **No remote configured** means the repository has no remote. If it has another remote but lacks origin, the app reports that separately.
 
 **Sync authorizes both directions for the selected branch.** It fetches one branch without tags, pruning or submodule fetches. It reports the ahead and behind counts and stops when both tips match.
 
@@ -120,7 +124,7 @@ On approval the app rechecks the plan and saves the old index, staged and unstag
 
 ## Requests from other sessions
 
-From the root of a trusted repository inside your configured repository folder, on this Mac under your account, run one of the following.
+From the root of a trusted repository inside any configured repository folder, on this Mac under your account, run one of the following.
 
 ```sh
 python3 -B "$D/request.py" sync . --shared
@@ -166,7 +170,7 @@ These are independent examples. Submitting a request writes a ticket and prints 
 - **Approve push to GitHub** pushes the reviewed commit to the same branch on origin. It requires an existing local tracking ref, a fast-forward relative to that ref, and matching direct SSH fetch and push URLs for an allowed owner. The preview uses your cached origin ref and never fetches. GitHub can still reject a push. This app uses the Mac's noninteractive SSH environment with strict host-key checking. It has no built-in credentials. No force push, automatic tag following, or automatic submodule publishing is offered.
 - **Dismiss** records a decision without changing the repo. A changed branch or stale proposal needs a fresh request.
 
-For individual commit tickets, commit a submodule first and request the parent's pointer change separately. For grouped branch reviews Git Inbox updates direct submodule pointers in the primary. The app supports attached branches inside your configured repository folder, up to 1,000 files per request and 4 MiB per preview command. First commits work without a remote. Initial remote setup and resolving conflicts are outside its scope.
+For individual commit tickets, commit a submodule first and request the parent's pointer change separately. For grouped branch reviews Git Inbox updates direct submodule pointers in the primary. The app supports attached branches inside any configured repository folder, up to 1,000 files per request and 4 MiB per preview command. First commits work without a remote. Initial remote setup and resolving conflicts are outside its scope.
 
 ## Build and test
 

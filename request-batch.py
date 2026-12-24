@@ -16,7 +16,10 @@ import time
 import uuid
 
 sys.dont_write_bytecode = True  # Keep bundled helpers and their signature intact.
-from request import QUEUE, ROOT, publish
+from request import folder_for, publish, queues
+
+ROOT = folder_for(Path.cwd(), required=False)
+QUEUE, _ = queues(ROOT)
 
 
 def require(ok, message):
@@ -32,7 +35,7 @@ def git(repo, *args):
 
 def proposal(repo, action, guided=False):
     relative = str(repo.relative_to(ROOT))
-    require(repo != ROOT and (repo / ".git").exists(), "Choose a repository inside the configured repository folder.")
+    require((repo / ".git").exists(), "Choose a repository inside the configured repository folder.")
     branch = git(repo, "symbolic-ref", "--short", "HEAD")
     head = git(repo, "rev-parse", "HEAD")
     base = git(repo, "rev-parse", "refs/remotes/origin/" + branch)

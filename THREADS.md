@@ -2,7 +2,9 @@
 
 Use this workflow when the user asks for Git Inbox. The app and thread must see the same Mac filesystem. Follow the user's instructions about which work to commit. A request or an acknowledgment never grants permission.
 
-Set `D` to the folder containing the Git Inbox helpers. After installing the optional instructions, use `D=$(cat "$HOME/.agents/skills/git-inbox/helpers-path")`. Otherwise use the helper directory provided by the user. The current repository folder is stored in `~/.config/git-inbox/settings.json`.
+Set `D` to the folder containing the Git Inbox helpers. After installing the optional instructions, use `D=$(cat "$HOME/.agents/skills/git-inbox/helpers-path")`. Otherwise use the helper directory provided by the user. The allowed folders are stored as `root` and optional `additionalRoots` in `~/.config/git-inbox/settings.json`.
+
+The helpers choose the queue from the target checkout. For grouped reviews, members can come from different allowed folders. The primary checkout determines the queue. For a connection check or notice, run from the desired folder. Outside all folders the first available folder is used. The status command searches every configured queue.
 
 ## Request incoming updates
 
@@ -19,7 +21,7 @@ Fetch checks the remote and updates only the tracking branch. Pull also fast-for
 ## Prepare a branch
 
 1. Inspect the checkout, branches and staged, unstaged and untracked changes. Preserve other people's work. If commits are authorized, work on a dedicated local branch based on the intended local `main`. Check the base with the user if it is unclear. Avoid switching a checkout that another thread is using.
-2. For concurrent work, use a separate Git worktree if permitted. One example from a clean repository is `git worktree add -b work/calendar-keys ../calendar-keys-work main`. Keep worktrees inside the configured repository folder. When submitting a review, pass the path to the checkout on `main` and specify the other branch by name. Git Inbox retains branches in active worktrees. It never removes a worktree. For a single checkout Git Inbox can switch from the proposed branch to `main` during approval.
+2. For concurrent work, use a separate Git worktree if permitted. One example from a clean repository is `git worktree add -b work/calendar-keys ../calendar-keys-work main`. Keep worktrees inside an allowed repository folder. When submitting a review, pass the path to the checkout on `main` and specify the other branch by name. Git Inbox retains branches in active worktrees. It never removes a worktree. For a single checkout Git Inbox can switch from the proposed branch to `main` during approval.
 3. Commit only the intended work. Run relevant tests and inspect the exact commits in `main..HEAD`. If the sandbox blocks branch creation or committing, use the separate-clone workflow below when permitted. If that also fails, send an access notice. Do not silently fall back to committing on main. Leave the history entry to Git Inbox.
 
 ## Request a local merge

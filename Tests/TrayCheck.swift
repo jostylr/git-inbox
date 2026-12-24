@@ -22,7 +22,20 @@ import SwiftUI
     precondition((try? Workspace(root: "/", owners: []).validate()) == nil)
     precondition((try? Workspace(root: dir.path, owners: ["*"]).validate()) == nil)
     print("PASS saved workspace, owner allowlist, private shared namespaces and invalid settings")
+    Workspace.current = loaded
     let inbox = Inbox(queue: dir)
+    let nested = Workspace(
+      root: dir.path, owners: [], additionalRoots: [cfg.deletingLastPathComponent().path])
+    precondition((try? nested.validate()) == nil)
+    let otherRoot = dir.appendingPathComponent("SecondWorkspace")
+    try fm.createDirectory(at: otherRoot, withIntermediateDirectories: false)
+    let multi = Workspace(
+      root: otherRoot.path, owners: loaded.owners,
+      additionalRoots: [cfg.deletingLastPathComponent().path])
+    try multi.save(to: cfg)
+    let restored = try Workspace.load(cfg)
+    precondition(restored == multi && restored.roots.count == 2)
+    print("PASS 0.9 migration and multi-folder settings round trip")
     precondition(inbox.pending.isEmpty)
     let item = Proposal(
       repo: "my-helpers/example", branch: "main", head: "", message: "Add the image picker",
@@ -44,9 +57,12 @@ import SwiftUI
         to: URL(fileURLWithPath: ".build/" + name + ".png"))
       print("PASS", name, view.bounds)
     }
+    Workspace.current = nil
     inbox.settingUp = true
+    inbox.setupDraft.roots = ["/Projects/Personal", "/Projects/Team", "/Volumes/Work/Research"]
     try render("setup")
     inbox.settingUp = false
+    Workspace.current = loaded
     try render("waiting")
     inbox.selected = ticket
     inbox.review = Review(
@@ -204,7 +220,10 @@ import SwiftUI
     let merged = try send(thread.message)
     try merged.respond("Merged into main · demo/calendar abc123, demo def456")
     demo.refresh()
-    precondition(demo.recentMerges == ["demo/calendar", "demo"] && demo.gitCount == 0)
+    precondition(demo.recentMerges.map(\.name) == ["demo/calendar", "demo"] && demo.gitCount == 0)
+    demo.syncFeedback[demo.recentMerges[0]] = "Synced"
+    demo.syncFeedback[demo.recentMerges[1]] = "No remote configured"
+    demo.notice = "Synced · demo/calendar · main\nFetched abc123 · 0 ahead, 0 behind · Up to date"
     try render("recent", box: demo)
     let dry = Proposal(
       repo: "example-org", branch: "main", head: String(repeating: "a", count: 40), message: "",

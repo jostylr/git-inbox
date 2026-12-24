@@ -32,7 +32,9 @@ struct PushGroup: Identifiable, Equatable {
   var heading: String { live ? "Component pushes" : "Dry runs" }
   var button: String { live ? "Approve all \(count) pushes" : "Run all \(count) dry runs" }
 
-  static func resolve(_ url: URL, all: [Ticket], results: [Receipt]) throws -> PushGroup? {
+  static func resolve(_ url: URL, all: [Ticket], results: [Receipt], directProject: String? = nil)
+    throws -> PushGroup?
+  {
     let m = try BatchManifest.read(url)
     let local = all.filter {
       $0.url.deletingLastPathComponent().path == url.deletingLastPathComponent().path
@@ -51,10 +53,11 @@ struct PushGroup: Identifiable, Equatable {
       let p = t.proposal
       let parts = p.repo.split(separator: "/")
       guard p.action == .dryRun, p.guided != true, p.candidate == nil,
-        parts.count > 1, let base = p.expectedBase, base != p.head, let target = p.expectedTarget,
+        parts.count > 1 || directProject != nil, let base = p.expectedBase, base != p.head,
+        let target = p.expectedTarget,
         targets.insert(target.lowercased()).inserted, repos.insert(p.repo.lowercased()).inserted
       else { throw Issue("Groups need distinct component dry runs with fixed destinations.") }
-      roots.insert(String(parts[0]))
+      roots.insert(directProject ?? String(parts[0]))
       if let result = status[id] {
         let suffix = " · " + p.repo + " / " + p.branch
         let expected =
@@ -138,9 +141,10 @@ extension Inbox {
           guard try BatchManifest.read(group.url).ids == group.ids else {
             throw Issue("Group changed.")
           }
+          let root = try folder(for: t.url.deletingLastPathComponent()).root
           let reviewed = approved?.previews[i]
           let result: (Review?, String?) = try await Task.detached(priority: .userInitiated) {
-            let repo = try Repository(t.proposal)
+            let repo = try Repository(t.proposal, root: root)
             guard t.proposal.action == (group.live ? .push : .dryRun),
               let base = t.proposal.expectedBase, let target = t.proposal.expectedTarget
             else { throw Issue("Unexpected batch request.") }
@@ -198,7 +202,7 @@ struct BatchPanel: View {
     let group = plan.group
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Text(group.heading + " · " + group.project).font(.title3.bold())
+        Text(group.heading + " · " + box.label(group.project, in: group.url)).font(.title3.bold())
         Spacer()
         Text("\(group.count) repositories").foregroundStyle(.secondary)
       }
@@ -223,7 +227,7 @@ struct BatchPanel: View {
               let r = plan.previews[i]
               HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                  Text(verbatim: p.repo).font(.headline)
+                  Text(verbatim: box.label(p.repo, in: plan.group.url)).font(.headline)
                   Text(
                     verbatim: r.target.replacingOccurrences(of: "git@github.com:", with: "") + " · "
                       + p.branch

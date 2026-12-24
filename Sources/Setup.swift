@@ -27,8 +27,8 @@ extension Inbox {
     do {
       try workspace.save()
       Workspace.current = workspace
-      queue = Repository.root.appendingPathComponent("tmp/git-inbox")
-      shared = Self.sharedDirectory
+      folders = InboxFolder.configured()
+      syncFeedback.removeAll()
       reset()
       attentionTab = nil
       if install {
@@ -46,9 +46,15 @@ extension Inbox {
 }
 
 final class SetupDraft: ObservableObject {
-  @Published var root =
-    Workspace.current?.root
-    ?? (FileManager.default.fileExists(atPath: Workspace.legacy) ? Workspace.legacy : "")
+  @Published var roots =
+    Workspace.current?.roots
+    ?? (FileManager.default.fileExists(atPath: Workspace.legacy) ? [Workspace.legacy] : [])
+  func add(_ urls: [URL]) {
+    for url in urls {
+      let path = url.resolvingSymlinksInPath().path
+      if !roots.contains(path) { roots.append(path) }
+    }
+  }
   @Published var owners = Workspace.current?.owners.joined(separator: ", ") ?? ""
   @Published var install = false
 }
@@ -65,27 +71,44 @@ struct Setup: View {
       ).fixedSize(horizontal: false, vertical: true)
       Divider()
       VStack(alignment: .leading, spacing: 6) {
-        Text("Repository folder").font(.headline)
         HStack {
-          Text(draft.root.isEmpty ? "Choose a parent folder" : draft.root).lineLimit(1)
-            .truncationMode(.middle).help(draft.root)
+          Text("Repository folders").font(.headline)
           Spacer()
-          Button("Choose…") {
+          Button("Add folders…") {
             let panel = NSOpenPanel()
             panel.canChooseFiles = false
             panel.canChooseDirectories = true
-            panel.allowsMultipleSelection = false
-            panel.prompt = "Use folder"
+            panel.allowsMultipleSelection = true
+            panel.prompt = "Add folders"
             NSApp.activate(ignoringOtherApps: true)
             panel.begin { result in
-              if result == .OK, let url = panel.url {
-                draft.root = url.resolvingSymlinksInPath().path
-              }
+              if result == .OK { draft.add(panel.urls) }
             }
           }
         }
-        Text("Requests stay with their folder. Switch back to see an earlier queue.").font(.callout)
-          .foregroundStyle(.secondary)
+        if !draft.roots.isEmpty {
+          ScrollView {
+            VStack(spacing: 4) {
+              ForEach(draft.roots, id: \.self) { path in
+                HStack {
+                  Image(systemName: "folder").foregroundStyle(.teal)
+                  Text(verbatim: path).truncationMode(.middle).lineLimit(1).help(path)
+                  Spacer()
+                  Button {
+                    draft.roots.removeAll { $0 == path }
+                  } label: {
+                    Image(systemName: "minus.circle")
+                  }.buttonStyle(.plain).help("Stop watching this folder").accessibilityLabel(
+                    "Remove " + path)
+                }.frame(height: 24)
+              }
+            }
+          }.frame(height: CGFloat(min(4, draft.roots.count)) * 28)
+        }
+        Text(
+          "Add parent folders or individual repositories. Removing a folder stops watching it and leaves its files and requests intact."
+        )
+        .font(.callout).foregroundStyle(.secondary)
       }
       VStack(alignment: .leading, spacing: 6) {
         Text("Allowed GitHub owners").font(.headline)
@@ -120,8 +143,10 @@ struct Setup: View {
             $0.lowercased()
           }
           box.configure(
-            Workspace(root: draft.root, owners: Array(Set(names)).sorted()), install: draft.install)
-        }.buttonStyle(.borderedProminent).disabled(draft.root.isEmpty)
+            Workspace(
+              root: draft.roots[0], owners: Array(Set(names)).sorted(),
+              additionalRoots: Array(draft.roots.dropFirst())), install: draft.install)
+        }.buttonStyle(.borderedProminent).disabled(draft.roots.isEmpty)
       }
     }.padding(18).frame(width: 430).fixedSize(horizontal: false, vertical: true)
   }
