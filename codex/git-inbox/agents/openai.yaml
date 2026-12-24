@@ -1,0 +1,4 @@
+interface:
+  display_name: "Git Inbox"
+  short_description: "Queue Mac Git reviews, bundles and thread notices"
+  default_prompt: "Use $git-inbox to prepare a review of my authorized work and check the request status."
