@@ -543,6 +543,14 @@ struct DiffView: NSViewRepresentable {
 }
 
 struct RecentMerges: View {
+  private func statusColor(_ note: String) -> Color {
+    switch note {
+    case "Synced": return .green
+    case "No remote configured", "No origin remote configured": return .red
+    default: return .orange
+    }
+  }
+
   @ObservedObject var box: Inbox
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
@@ -563,7 +571,7 @@ struct RecentMerges: View {
                     systemImage: note == "Synced"
                       ? "checkmark.circle.fill" : "exclamationmark.triangle"
                   )
-                  .font(.caption).foregroundStyle(note == "Synced" ? Color.green : Color.orange)
+                  .font(.caption).foregroundStyle(statusColor(note))
                   .lineLimit(1).help(note)
                 }
               }
