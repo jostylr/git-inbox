@@ -13,7 +13,7 @@ spec.loader.exec_module(batch)
 with tempfile.TemporaryDirectory(dir=Path(".build").resolve()) as t:
     batch.QUEUE=Path(t)
     def project(k,action="push-dry-run",guided=False):
-        return dict(repo=k,head="a"*40,expectedBase="b"*40,expectedTarget="git@github.com:ratmath/"+k+".git",
+        return dict(repo=k,head="a"*40,expectedBase="b"*40,expectedTarget="git@github.com:example-org/"+k+".git",
                     action=action,branch="main",guided=guided,message="",files=[])
     components=[project("demo/one"),project("demo/two")]
     umbrella=project("demo",guided=True)

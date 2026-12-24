@@ -14,7 +14,8 @@ import tempfile
 import time
 import uuid
 
-from request import ROOT, QUEUE, SHARED
+sys.dont_write_bytecode = True  # Keep bundled helpers and their signature intact.
+from request import ROOT, ROOTS, QUEUE, SHARED, folder_for, folder_id, queues
 
 
 def require(ok, message):
@@ -61,11 +62,21 @@ def git(repo, *args, alternate=None):
         env=env).strip()
 
 
-def member(repo, branch, primary=False):
+def destinations(root):
+    return (QUEUE, SHARED) if root == ROOT else queues(root)
+
+
+def address(repo, primary):
+    root = folder_for(repo, ROOT)
+    relative = str(repo.relative_to(root))
+    return relative if root == primary else "//" + folder_id(root) + "/" + relative
+
+
+def member(repo, branch, primary=False, owner=None):
     repo = Path(repo).expanduser().resolve(strict=True)
-    rel = repo.relative_to(ROOT)
-    require(rel.parts and (repo/".git").exists() and git(repo, "rev-parse", "--show-toplevel") == str(repo),
-            "Select a repository root under ~/ai-repos.")
+    rel = address(repo, owner or ROOT)
+    require((repo/".git").exists() and git(repo, "rev-parse", "--show-toplevel") == str(repo),
+            "Select a repository root inside the configured repository folder.")
     if not branch:
         branch = git(repo, "branch", "--show-current")
     base = git(repo, "rev-parse", "--verify", "refs/heads/main^{commit}")
@@ -83,13 +94,13 @@ def member(repo, branch, primary=False):
 BUNDLE_LIMIT = 128 * 1024 * 1024
 
 
-def package(target, path, branch, clone, files):
+def package(target, path, branch, clone, files, owner=None):
     """Queue a single named ref or HEAD. The app never opens the source clone."""
     repo = Path(target).expanduser().resolve(strict=True)
-    rel = repo.relative_to(ROOT)
-    require(rel.parts and (repo / ".git").exists() and
+    rel = address(repo, owner or ROOT)
+    require((repo / ".git").exists() and
             git(repo, "rev-parse", "--show-toplevel") == str(repo),
-            "Choose the original repository under ~/ai-repos.")
+            "Choose the original repository inside the configured repository folder.")
     base = git(repo, "rev-parse", "--verify", "refs/heads/main^{commit}")
     source = Path(path).expanduser().resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="inbox-package-") as tmp:
@@ -148,18 +159,21 @@ def publish(folder, name, data, files):
 def submit(args):
     files = {}
     members = []
+    owner = (folder_for(Path(args.primary).expanduser(), ROOT) if args.command == "review"
+             else folder_for(Path.cwd(), ROOT, required=False))
+    queue, shared = destinations(owner)
     if args.command == "review":
-        members = [member(path, branch) for path, branch in args.include]
+        members = [member(path, branch, owner=owner) for path, branch in args.include]
         for path, clone in getattr(args, "include_clone", []):
-            members.append(package(path, clone, None, True, files))
+            members.append(package(path, clone, None, True, files, owner))
         for path, archive in getattr(args, "include_bundle", []):
-            members.append(package(path, archive, None, False, files))
+            members.append(package(path, archive, None, False, files, owner))
         clone = getattr(args, "from_clone", None)
         archive = getattr(args, "bundle", None)
         if clone or archive:
-            members.append(package(args.primary, clone or archive, args.branch, bool(clone), files))
+            members.append(package(args.primary, clone or archive, args.branch, bool(clone), files, owner))
         else:
-            members.append(member(args.primary, args.branch, True))
+            members.append(member(args.primary, args.branch, True, owner))
         require(len(members) <= 32 and len({m["repo"].casefold() for m in members}) == len(members),
                 "Choose up to 32 distinct repositories.")
         require(files or len(members) > 1 or members[-1]["branch"] != "main", "Select a feature branch.")
@@ -174,20 +188,24 @@ def submit(args):
     data = json.dumps(item, ensure_ascii=False).encode()
     require(len(data) <= 131072, "Request too large.")
     name = str(uuid.uuid4()) + ".inbox"
-    folder = SHARED if args.shared else QUEUE
+    folder = shared if args.shared else queue
     try:
         publish(folder, name, data, files)
     except OSError as e:
         if args.shared or e.errno not in (errno.EPERM, errno.EACCES, errno.EROFS):
             raise
-        folder = SHARED
+        folder = shared
         publish(folder, name, data, files)
     return folder/name
 
 
 def lookup(key):
     name = str(uuid.UUID(key)) + ".inbox"
-    for folder in (QUEUE, SHARED):
+    folders = [QUEUE, SHARED]
+    if ROOT == ROOTS[0]:
+        for root in ROOTS[1:]:
+            folders.extend(queues(root))
+    for folder in folders:
         try:
             check_dir(folder)
             file = folder/name
@@ -197,7 +215,7 @@ def lookup(key):
         require(stat.S_ISREG(i.st_mode) and i.st_size <= 131072, "Invalid request file")
         data = file.read_bytes()
         return file, json.loads(data), hashlib.sha256(data).hexdigest()
-    raise ValueError("Request not found in either queue.")
+    raise ValueError("Request not found in the configured queues.")
 
 
 def decision(key, resolve):
@@ -219,7 +237,8 @@ def decision(key, resolve):
 
 
 def ping(shared):
-    folder = SHARED if shared else QUEUE
+    owner = folder_for(Path.cwd(), ROOT, required=False)
+    folder = destinations(owner)[int(shared)]
     probe = folder / (str(uuid.uuid4()) + ".probe")
     reply = probe.with_suffix(".probe.result")
     put(probe, b"ping")

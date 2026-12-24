@@ -2,6 +2,7 @@
 """Place a proposal in Git Inbox. No staging, commits, network or app launching."""
 import argparse
 import json
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -12,10 +13,54 @@ import stat
 import tempfile
 import uuid
 
-ROOT = (Path.home() / "ai-repos").resolve()
-QUEUE = ROOT / "tmp/git-inbox"
-# Resolve the system /tmp alias on macOS, never the private inbox itself.
-SHARED = Path("/tmp").resolve() / ("git-inbox-" + pwd.getpwuid(os.getuid()).pw_name)
+LEGACY = (Path.home() / "ai-repos").resolve()
+SETTINGS = Path.home() / ".config/git-inbox/settings.json"
+
+
+def workspaces(path):
+    try:
+        data = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return (LEGACY,)
+    roots = []
+    for raw in [data["root"], *(data.get("additionalRoots") or [])]:
+        root = Path(raw)
+        if (not root.is_absolute() or root in (Path("/"), Path.home())
+                or ".." in root.parts or str(root) != raw or raw.startswith("//")
+                or any(root == other or root in other.parents or other in root.parents for other in roots)):
+            raise ValueError("Check the repository folders in Git Inbox settings.")
+        roots.append(root)
+    return tuple(roots)
+
+
+def folder_id(root):
+    return hashlib.sha256(str(root).encode()).hexdigest()[:16]
+
+
+def queues(root):
+    key = folder_id(root)
+    suffix = "" if root == LEGACY else "-" + key
+    # Resolve the system /tmp alias, never the private inbox itself.
+    shared = Path("/tmp").resolve() / ("git-inbox-" + pwd.getpwuid(os.getuid()).pw_name + suffix)
+    queue = (SETTINGS.parent / "queues" / key if (root / ".git").exists()
+             else root / "tmp/git-inbox")
+    return queue, shared
+
+
+ROOTS = workspaces(SETTINGS)
+ROOT = ROOTS[0]
+QUEUE, SHARED = queues(ROOT)
+
+
+def folder_for(path, primary=ROOT, required=True):
+    path = Path(path).resolve()
+    roots = ROOTS if primary == ROOT else (primary,)
+    for root in roots:
+        if (path == root or root in path.parents) and root.is_dir() and root.resolve() == root:
+            return root
+    if not required:
+        return next((r for r in roots if r.is_dir() and r.resolve() == r), primary)
+    raise ValueError("Select a repository inside an allowed folder in Git Inbox settings.")
 
 
 def publish(queue, payload):
@@ -36,13 +81,19 @@ def publish(queue, payload):
     return target
 
 
-def submit(args, root=ROOT, queue=QUEUE):
+def submit(args, root=None, queue=None):
     if getattr(args, "dry_run", False) and args.action != "push":
         raise ValueError("--dry-run applies only to push")
     repo = Path(args.repo).resolve(strict=True)
+    if root is None:
+        root = folder_for(repo)
+        queue, shared = queues(root)
+    else:
+        shared = SHARED
+        queue = queue or queues(root)[0]
     rel = repo.relative_to(root)
-    if not rel.parts or not (repo / ".git").exists():
-        raise ValueError("Select a Git repository under ~/ai-repos")
+    if not (repo / ".git").exists():
+        raise ValueError("Select a Git repository inside the configured repository folder")
 
     def git(*argv):
         return subprocess.check_output(
@@ -77,18 +128,18 @@ def submit(args, root=ROOT, queue=QUEUE):
             not s.isprintable() for s in [str(rel), branch, *files, *data["message"].split("\n")]):
         raise ValueError("Unsupported request size or control character")
     if getattr(args, "shared", False):
-        return publish(SHARED, payload)
+        return publish(shared, payload)
     try:
         return publish(queue, payload)
     except OSError as error:
-        if queue != QUEUE or error.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+        if error.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
             raise
-        return publish(SHARED, payload)
+        return publish(shared, payload)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["commit", "push", "fetch", "merge", "sync"])
+    parser.add_argument("action", choices=["commit", "push", "fetch", "pull", "merge", "sync"])
     parser.add_argument("repo", help="repository root")
     parser.add_argument("paths", nargs="*", help="paths relative to the repository root")
     parser.add_argument("-m", "--message")

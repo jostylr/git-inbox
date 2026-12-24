@@ -1,6 +1,6 @@
 ---
 name: git-inbox
-description: Use Git Inbox on this Mac for local coding work under ~/ai-repos involving authorized commits, read-only Git metadata, branch or bundle reviews, grouped submodule merges, sync or push requests. Also use for Git Inbox status and for thread blockers needing the user's input or access. Skip routine read-only Git inspection.
+description: Use Git Inbox on this Mac for local coding work inside the configured repository folder involving authorized commits, read-only Git metadata, branch or bundle reviews, grouped submodule merges, sync or push requests. Also use for Git Inbox status and for thread blockers needing the user's input or access. Skip routine read-only Git inspection.
 ---
 
 # Git Inbox
@@ -9,7 +9,7 @@ Follow the user's scope and exclusions. Preserve unrelated files and existing wo
 
 ## Connect
 
-Use the Mac helpers at `D="$HOME/ai-repos/my-helpers/git-inbox"`. Read `$D/THREADS.md` for review and notification examples. Consult the relevant section of `$D/README.md` for sync, individual commit or publishing tickets. Do not run Git Inbox commands unless this session can access those helpers on the same Mac.
+Use the Mac helpers at `D=$(cat "$HOME/.agents/skills/git-inbox/helpers-path")`. Read `$D/THREADS.md` for review and notification examples. Consult the relevant section of `$D/README.md` for sync, individual commit or publishing tickets. Do not run Git Inbox commands unless this session can access those helpers on the same Mac.
 
 Check availability with `python3 -B "$D/inbox.py" ping`. If access fails, try `ping --shared` and use `--shared` on compatible submissions if it works. A timeout may mean the app is busy or closed. If a request was written, keep its ID and verify its status before retrying. Distinguish queued, seen, merged and published. If no queue is accessible, tell the user here.
 
@@ -21,7 +21,7 @@ Check availability with `python3 -B "$D/inbox.py" ping`. If access fails, try `p
 
 ## Submit one review
 
-Use `python3 -B "$D/inbox.py" review TARGET --thread LABEL --title TITLE -m DESCRIPTION` with the original target checkout under ~/ai-repos. Include what changed, why, checks and outstanding risks. Inspect the full commit range against the target's local main and verify scope before submitting.
+Use `python3 -B "$D/inbox.py" review TARGET --thread LABEL --title TITLE -m DESCRIPTION` with the original target checkout inside the configured repository folder. Include what changed, why, checks and outstanding risks. Inspect the full commit range against the target's local main and verify scope before submitting.
 
 - Use `--branch NAME` for a local feature branch. For a separate working copy use `--from-clone COPY`, or `--bundle FILE` for an existing single-ref bundle. A single bundle offers **Save as local branch** when the target checkout has edits. An import does not merge the work.
 - Group related repositories with the primary as TARGET. Add components via `--include REPO BRANCH`, `--include-clone TARGET COPY` or `--include-bundle TARGET FILE`. Use `--branch main` only for a primary receiving history and pointers alone. Git Inbox merges the primary last and writes HISTORY.md there. Check the resulting pointers and each repository after approval. If interrupted, identify completed steps before requeuing.
@@ -29,7 +29,7 @@ Use `python3 -B "$D/inbox.py" review TARGET --thread LABEL --title TITLE -m DESC
 
 ## Sync or publish
 
-Use `request.py sync TARGET` only for requested guided sync. For publishing, queue a dry run first with `python3 -B "$D/request.py" push TARGET --dry-run`. Check the adjacent .json.result and verify the reviewed tip and destination before requesting a separate live approval. For dry-run-only work stop after the simulation.
+For a requested status check use `python3 -B "$D/request.py" fetch TARGET`. For incoming changes only use `python3 -B "$D/request.py" pull TARGET`. This can fast-forward a clean checkout and cannot publish. Read the receipt and check the actual branch before continuing. Use `request.py sync TARGET` only when the user asks for two-way sync. The user's Sync click can publish all outgoing commits after a dry run. For publishing, queue a dry run first with `python3 -B "$D/request.py" push TARGET --dry-run`. Check the adjacent .json.result and verify the reviewed tip and destination before requesting a separate live approval. For dry-run-only work stop after the simulation.
 
 For authorized grouped publication from an umbrella, run `python3 -B "$D/request-batch.py" COMPONENT1 COMPONENT2` with the selected relative submodule paths. This requires the workspace queue and waits for receipts, then queues live approvals. Keep the helper running. Publish the umbrella last after component verification. Never approve a ticket yourself.
 

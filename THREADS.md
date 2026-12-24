@@ -2,10 +2,26 @@
 
 Use this workflow when the user asks for Git Inbox. The app and thread must see the same Mac filesystem. Follow the user's instructions about which work to commit. A request or an acknowledgment never grants permission.
 
+Set `D` to the folder containing the Git Inbox helpers. After installing the optional instructions, use `D=$(cat "$HOME/.agents/skills/git-inbox/helpers-path")`. Otherwise use the helper directory provided by the user. The allowed folders are stored as `root` and optional `additionalRoots` in `~/.config/git-inbox/settings.json`.
+
+The helpers choose the queue from the target checkout. For grouped reviews, members can come from different allowed folders. The primary checkout determines the queue. For a connection check or notice, run from the desired folder. Outside all folders the first available folder is used. The status command searches every configured queue.
+
+## Request incoming updates
+
+Run from the intended checkout. Choose only the command that matches the user's request.
+
+```sh
+python3 -B "$D/request.py" fetch .
+python3 -B "$D/request.py" pull .
+python3 -B "$D/request.py" sync .
+```
+
+Fetch checks the remote and updates only the tracking branch. Pull also fast-forwards a clean checkout when only the remote is ahead. Neither publishes. Only request sync for two-way updates. The user's Sync button can authorize a dry run and live push together. For a standalone publication, request a dry run and a separate live approval. Check the adjacent `.json.result` file and the actual checkout before continuing. Never approve your own request.
+
 ## Prepare a branch
 
 1. Inspect the checkout, branches and staged, unstaged and untracked changes. Preserve other people's work. If commits are authorized, work on a dedicated local branch based on the intended local `main`. Check the base with the user if it is unclear. Avoid switching a checkout that another thread is using.
-2. For concurrent work, use a separate Git worktree if permitted. One example from a clean repository is `git worktree add -b work/calendar-keys ../calendar-keys-work main`. Keep worktrees under `~/ai-repos`. When submitting a review, pass the path to the checkout on `main` and specify the other branch by name. Git Inbox retains branches in active worktrees. It never removes a worktree. For a single checkout Git Inbox can switch from the proposed branch to `main` during approval.
+2. For concurrent work, use a separate Git worktree if permitted. One example from a clean repository is `git worktree add -b work/calendar-keys ../calendar-keys-work main`. Keep worktrees inside an allowed repository folder. When submitting a review, pass the path to the checkout on `main` and specify the other branch by name. Git Inbox retains branches in active worktrees. It never removes a worktree. For a single checkout Git Inbox can switch from the proposed branch to `main` during approval.
 3. Commit only the intended work. Run relevant tests and inspect the exact commits in `main..HEAD`. If the sandbox blocks branch creation or committing, use the separate-clone workflow below when permitted. If that also fails, send an access notice. Do not silently fall back to committing on main. Leave the history entry to Git Inbox.
 
 ## Request a local merge
@@ -13,7 +29,7 @@ Use this workflow when the user asks for Git Inbox. The app and thread must see 
 Run the helper from the primary checkout. Use a short recognizable thread name and a description covering the change, reasoning, tests and remaining risks. Replace the example names and paths.
 
 ```sh
-inbox="$HOME/ai-repos/my-helpers/git-inbox/inbox.py"
+inbox="$D/inbox.py"
 python3 "$inbox" review . --branch work/calendar-keys \
   --thread "Calendar navigation" --title "Navigate months with arrow keys" \
   -m "Keep the selected day visible when crossing months. Keyboard tests pass."
@@ -34,20 +50,20 @@ Git Inbox captures current local commit IDs. The app checks the group, merges co
 
 Use a separate local clone if authorized to make commits and the sandbox blocks branch creation in the original repository. If there is already a working clone, use it. Otherwise clone the original local main into a fresh writable directory with `git clone --no-local --single-branch --branch main "$target" "$copy"`. Set the two paths explicitly. Never overwrite an existing folder. A clone excludes uncommitted changes. Check for work in the original and transfer only changes in scope. Do not include unrelated files or secrets.
 
-Select the original checkout on local main as the target. The app requires compatible history and a conflict-free committed merge preview for both approval choices, including **Save as local branch**. If the original is on a different branch or in use, preserve it and locate its main checkout. Resolve committed conflicts in the clone. For a single review, Git Inbox 0.8 can recognize when the original files already match one submitted commit. Ask the user to check the displayed revision and **Remaining changes** before choosing **Merge and reconcile matching local edits**. This approval saves a recovery copy, applies the remaining delta and adds the history entry. If there is no exact match, preserve the edits and prefer saving as a branch. Do not clear the checkout to force a match.
+Select the original checkout on local main as the target. The app requires compatible history and a conflict-free committed merge preview for both approval choices, including **Save as local branch**. If the original is on a different branch or in use, preserve it and locate its main checkout. Resolve committed conflicts in the clone. For a single review, Git Inbox can recognize when the original files already match one submitted commit. Ask the user to check the displayed revision and **Remaining changes** before choosing **Merge and reconcile matching local edits**. This approval saves a recovery copy, applies the remaining delta and adds the history entry. If there is no exact match, preserve the edits and prefer saving as a branch. Do not clear the checkout to force a match.
 
 Commit the intended changes in the clone. The clone’s own main or a detached HEAD also works. Keep any existing committed work on its current ref. Inspect the diff and tests before submitting. Run **one** of the following from the original repository root, replacing the example paths. The first command creates the bundle for you. The second accepts a bundle already made by the thread. Use the queue that answered the connection check below. Append `--shared` if only the shared queue answered.
 
 ```sh
-inbox="$HOME/ai-repos/my-helpers/git-inbox/inbox.py"
+inbox="$D/inbox.py"
 python3 "$inbox" review . --from-clone /path/to/working-clone \
-  --thread "Review Paper Materials" --title "Revise the draft" \
+  --thread "Document review" --title "Revise the draft" \
   -m "Describe the changes, checks and outstanding questions."
 ```
 
 ```sh
 python3 "$inbox" review . --bundle /path/to/review.bundle \
-  --thread "Review Paper Materials" --title "Revise the draft" \
+  --thread "Document review" --title "Revise the draft" \
   --description-file /path/to/description.md
 ```
 
@@ -58,8 +74,8 @@ The app can save a single bundle as a local branch without changing the checkout
 ## Check the connection
 
 ```sh
-python3 ~/ai-repos/my-helpers/git-inbox/inbox.py ping
-python3 ~/ai-repos/my-helpers/git-inbox/inbox.py ping --shared
+python3 -B "$D/inbox.py" ping
+python3 -B "$D/inbox.py" ping --shared
 ```
 
 A response gives the running version and watched folder. The check uses a temporary file without adding a Git request. If a session can only write to the shared queue, use the second command. A timeout means that the app could be closed, busy, outdated or on another filesystem.
@@ -69,10 +85,10 @@ A response gives the running version and watched folder. The check uses a tempor
 Use one concise notice per blocker. State the specific decision or access needed and where to give it. Never include credentials. Keep the UUID from the first output line. Use `--shared` with `notify` or `review` to go directly to the Mac's private temporary inbox if the workspace queue is unavailable.
 
 ```sh
-inbox="$HOME/ai-repos/my-helpers/git-inbox/inbox.py"
+inbox="$D/inbox.py"
 python3 "$inbox" notify --thread "Calendar navigation" --kind input \
   "Should the first day of the week follow the system setting?"
-python3 "$inbox" notify --thread "SkyScene export" --kind access --shared \
+python3 "$inbox" notify --thread "Photo export" --kind access --shared \
   "Please allow Photos access in the simulator so I can test export."
 python3 "$inbox" status REQUEST_UUID
 python3 "$inbox" resolve NOTICE_UUID

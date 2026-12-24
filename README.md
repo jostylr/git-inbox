@@ -1,34 +1,42 @@
 # Git Inbox
 
-Git Inbox 0.8 is a Mac menu bar app for reviewing commits, fetching, merging and publishing. It watches `~/ai-repos/tmp/git-inbox/` and `/tmp/git-inbox-<username>/` every three seconds for JSON requests. The red count on the left shows threads needing attention. The yellow count on the right shows Git requests, including one per branch review group. Zero counts are gray and both disappear when idle. The app accepts no shell commands and only reads incoming requests while idle. Choosing a repository checks its local branch. Review single operations or approve one group of component dry runs or pushes at a time.
+Git Inbox 0.10 is a macOS menu bar app for reviewing local Git work, syncing a checkout with GitHub and receiving requests from coding assistants. Review a branch or bundle, inspect individual commits and diffs, merge a multi-repository change with its primary last, or ask a thread for more information. The red count shows threads needing attention. The yellow count shows Git requests.
 
-## Open the app
+## Get started
 
-Open `build/GitInbox.app` in Finder or run the following from this folder.
+Requires macOS 13 or later, Git at `/usr/bin/git` and Python 3 for the optional helpers. Install current Xcode or the Command Line Tools for the Git and Swift tools. Use a recent Git version with `git merge-tree --write-tree` support. For source builds, run these commands in the source folder.
 
 ```sh
+scripts/build.sh
 open build/GitInbox.app
 ```
 
-It runs only while open. It installs no login item, Git hooks, background service or global Git settings. The local build is ad hoc signed for this Mac. You can copy the app to your Applications folder. Keep the request script in this project.
+The local build is ad hoc signed for this Mac. Move the app to its final location before enabling Codex integration. Quit any earlier copy. Click the tray icon.
 
-## Personal Codex setup on this Mac
+1. Use **Add folders…** to select one or more trusted parent folders or individual repositories. A parent includes all checkouts below it. Choose non-overlapping folders. Settings are stored in `~/.config/git-inbox/settings.json`. The original 0.9 folder and allowed owners carry over automatically.
+2. For GitHub operations enter your GitHub username and any trusted organization names, separated by commas. An empty list enables local work only. Configure GitHub SSH and verify its host key separately. Use a single matching fetch and push URL such as `git@github.com:example-org/project.git`. Only use trusted repositories, since Git can run their configured helpers.
+3. Optionally select **Install or update Codex instructions**. This adds a managed section to `~/.codex/AGENTS.md` and installs the workflow under `~/.agents/skills/git-inbox`. Unrelated instructions stay intact. The installer recognizes unmodified 0.8 guidance and refuses conflicting customizations. Run setup again if you move the app.
+4. Save settings. The gear button reopens setup. Run `python3 -B "$D/inbox.py" ping` to verify communication after defining the helper location below. The app must stay open. It installs no login item, background service, Git hooks or global Git settings.
 
-Run this once in Terminal. The installer copies the workflow to `~/.agents/skills/git-inbox` and adds a short section to `~/.codex/AGENTS.md`. It preserves unrelated instructions and stops if it encounters a conflicting installation or a global override file. It does not change sandbox or Git settings.
+The app checks each folder’s queues every three seconds and shows one combined inbox. The folder name distinguishes same-named repositories. To stop watching a folder, click its minus button and save settings. No repository, ticket or history is deleted. Add the folder again to resume. A grouped review that references a removed folder cannot run.
+
+Parent folders use `<folder>/tmp/git-inbox`. Directly selected repositories use `~/.config/git-inbox/queues/<folder ID>` to avoid changing the checkout. Each folder also has a private temporary queue. No Git operations run just because a request appears. For a linked worktree or submodule, choose a parent folder that also covers its Git metadata.
+
+## Command-line helpers
+
+Use one of these definitions for the examples. Substitute your actual app path or run from the source directory.
 
 ```sh
-python3 ~/ai-repos/my-helpers/git-inbox/Install-Git-Inbox.command
+D="/Applications/GitInbox.app/Contents/Resources/Helpers"
+# Or, from a source checkout
+D="$PWD"
+# Or, after installing the Codex instructions
+D=$(cat "$HOME/.agents/skills/git-inbox/helpers-path")
 ```
 
-Use `--check` to compare both installed files and the skill metadata against this copy without changing them. For an existing thread, send the following message once.
-
-> Read ~/.codex/AGENTS.md and ~/.agents/skills/git-inbox/SKILL.md now. Use the Git Inbox workflow for this task, preserving the current scope and approvals.
-
-The setup applies to local sessions that can read those paths. For another machine or an isolated session, first check whether the Mac helper and queue are reachable. Use the header copy button for the standalone instructions if needed.
+To install optional guidance manually, run `python3 -B "$D/Install-Git-Inbox.command"`. Append `--check` to verify an existing installation without writing. For a thread already in progress, ask it to reread `~/.codex/AGENTS.md` and `~/.agents/skills/git-inbox/SKILL.md`. The copy button in the header also provides instructions for a single session. [THREADS.md](THREADS.md) covers reviews, grouping and notifications. Each session needs access to the helpers and queues on the same Mac.
 
 ## Review local branches
-
-Quit any earlier version before opening 0.8. The copy icon in the header copies a short instruction to paste into a session. [THREADS.md](THREADS.md) includes the commands for creating a review, grouping repositories and sending or resolving a notice. Each session needs access to the scripts and queues on the same Mac. Git Inbox cannot observe other conversations automatically or give them Git permissions.
 
 1. In **Git requests**, inspect the thread and repository names before choosing **Review branches…**. Git may run helpers configured in those repositories. Check the description, branch names and commit list. Click a commit for its patch or **Files changed** for the combined effect of that branch on local main. Automatic submodule updates are listed under the primary. **Preview HISTORY.md** shows the entry that will be appended.
 2. Choose **Merge into main** or **Merge all into main** to apply the review locally. A clean checkout on the proposed branch switches to main. Optional **Delete merged local branches** runs after the whole group succeeds. Protected names, moved branches and branches checked out elsewhere are kept. Declining a request leaves the repositories untouched.
@@ -51,7 +59,7 @@ Run `python3 inbox.py ping` or `python3 inbox.py ping --shared` from this folder
 
 ## Reconcile matching local edits
 
-When the original checkout already contains the work submitted from a clone, reopen the existing review in version 0.8. Look for the file count and the matching commit. **Remaining changes** shows the delta from that snapshot to the submitted tip. **Preview HISTORY.md** shows the additional history entry. **Files changed** still compares against committed main.
+When the original checkout already contains the work submitted from a clone, reopen the existing review in Git Inbox. Look for the file count and the matching commit. **Remaining changes** shows the delta from that snapshot to the submitted tip. **Preview HISTORY.md** shows the additional history entry. **Files changed** still compares against committed main.
 
 Choose **Merge and reconcile matching local edits** to approve the local merge. Git Inbox rechecks the request, index, checkout and incoming objects, then verifies the files again before updating them. A private index starts at the matching revision so only the remaining changes and history need to be applied. Keep the checkout idle. The app verifies the result before advancing main.
 
@@ -61,14 +69,14 @@ The decision receipt records the recovery directory inside the target's Git meta
 
 ## Thread notices
 
-**Needs attention** lists the supplied thread label, request time and what the thread needs. **Acknowledge** clears a notice. The thread can also resolve it. Reply and grant any access in the originating conversation or application. The clock shows recent outcomes. The app checks the two local queues every three seconds while idle. Thread labels are supplied by the sender. Anyone with write access to the queue can submit a request. Messages, descriptions and decisions are stored as plaintext in paired `.inbox` and `.inbox.result` files. Avoid sensitive information. The temporary queue may be cleared by macOS.
+**Needs attention** lists the supplied thread label, request time and what the thread needs. **Acknowledge** clears a notice. The thread can also resolve it. Reply and grant any access in the originating conversation or application. The clock shows recent outcomes. The app checks each configured queue every three seconds while idle. Thread labels are supplied by the sender. Anyone with write access to the queue can submit a request. Messages, descriptions and decisions are stored as plaintext in paired `.inbox` and `.inbox.result` files. Avoid sensitive information. The temporary queue may be cleared by macOS.
 
 ## Run a group of component pushes
 
 From an umbrella repository with committed submodule revisions, give the helper the explicit paths to publish. Use this example only for a fresh batch, when the selected components and their umbrella are ahead of the cached origin branches.
 
 ```sh
-python3 ~/ai-repos/my-helpers/git-inbox/request-batch.py core rix rix-bridge
+python3 -B "$D/request-batch.py" core calendar
 ```
 
 Keep the helper running until the umbrella dry run appears. It only creates proposals. No network operations run without your approval in the app.
@@ -84,9 +92,21 @@ The helper groups 2–64 distinct component destinations by exact dry-run ticket
 
 ## Sync a repository
 
-Choose **Sync a repository…** in the menu bar and select the root folder of a trusted repository under `~/ai-repos`. You can also ask an assistant to queue a sync. Quit any earlier version and open the new app once after upgrading. Check that the tray shows 0.8.
+Choose **Sync** under **Recently merged** for a checkout on main, or **Sync a repository…** to choose a trusted repository and sync its current branch. Recent shortcuts come from successful merge receipts. They survive restarts, appear in component-first order and do not count as pending requests.
 
-1. Choose **Review** and check the branch and destination. **Fetch from GitHub** updates only the matching `origin` tracking branch. It downloads no submodules or tags, performs no pruning and leaves the checkout and index in place. The receipt shows the number of commits ahead and behind.
+With several folders, choose a folder from **Sync a repository…** first. A successful sync shows **Synced** with the repository and branch, and a result beside its main shortcut. These labels describe the last operation in this session. Use Sync again to recheck. **No remote configured** means the repository has no remote. If it has another remote but lacks origin, the app reports that separately.
+
+**Sync authorizes both directions for the selected branch.** It fetches one branch without tags, pruning or submodule fetches. It reports the ahead and behind counts and stops when both tips match.
+
+- Only GitHub is ahead and the checkout is clean. Git Inbox fast-forwards the local branch.
+- Only the local branch is ahead and the checkout is clean. Git Inbox simulates the push, checks the destination and revisions, pushes all outgoing commits and verifies the remote tip. Changed submodule pointers require review so components can be published first.
+- Both sides advanced or there are local changes. Git Inbox opens the next preview with the preceding result. A conflict, stale request or failed check stops automatic progress. No automatic approval survives a restart.
+
+**Fetch** updates the tracking branch without changing the checked-out files. **Pull only** fetches and fast-forwards a clean checkout when only origin is ahead. It never publishes or merges divergent histories. Threads can request either separately.
+
+### Step by step
+
+1. For a queued sync choose **Review** and **Fetch step by step**. Check the branch and destination. Each subsequent approval opens the following preview with the last result. Standalone dry runs always stop after the test.
 2. If new commits are available, review the incoming commits and their combined diff. A clean branch can fast-forward or merge. Conflicting committed changes stop the review and show the paths. If the branch can fast-forward but has local edits, **Update and keep my edits** previews how the staged and unstaged changes will look after the update.
 3. If both histories advanced and you have local changes, **Create separate merge branch** builds a two-parent commit from the reviewed Git trees on a local `git-inbox/merge-…` branch. It never checks out that branch or stages your edits. The preview uses `git merge-tree --write-tree`. The isolated commit uses `git commit-tree` and requires the standard commit/merge hooks to be absent. A repeat sync can reuse a verified merge with identical parents and tree.
 4. If there are commits to publish, review the proposed destination, commits and diff. Choose **Run dry run only**. A successful fast-forward test against the expected remote queues a separate live push. A rejection or a changed remote stops the sequence.
@@ -94,7 +114,7 @@ Choose **Sync a repository…** in the menu bar and select the root folder of a 
 
 You can dismiss a pending step to stop. Nothing rolls back previously approved steps. To resume, start another sync. An interrupted push may have reached GitHub, so fetch again before retrying. If Git reports an unfinished operation, resolve it outside Git Inbox. The app never stashes, resets, rebases or cleans up worktrees.
 
-The sync workflow expects a local branch with at least one commit and the same branch name on origin. This build supports direct, matching GitHub SSH fetch and push URLs for the three configured owners. The repository picker and the request script use the same queue. Start a fresh sync if the branch or destination changes.
+The sync workflow expects a local branch with at least one commit and the same branch name on origin. This build supports direct, matching GitHub SSH fetch and push URLs for owners in Settings. The repository picker and the request script use the same queue. Start a fresh sync if the branch or destination changes.
 
 ## Updating with local edits
 
@@ -104,20 +124,20 @@ On approval the app rechecks the plan and saves the old index, staged and unstag
 
 ## Requests from other sessions
 
-From the root of a trusted repository under `~/ai-repos`, on this Mac under your account, run one of the following.
+From the root of a trusted repository inside any configured repository folder, on this Mac under your account, run one of the following.
 
 ```sh
-python3 ~/ai-repos/my-helpers/git-inbox/request.py sync . --shared
-python3 ~/ai-repos/my-helpers/git-inbox/request.py commit . --shared -m 'Describe the change' -- README.md
+python3 -B "$D/request.py" sync . --shared
+python3 -B "$D/request.py" commit . --shared -m 'Describe the change' -- README.md
 ```
 
-The helper needs read access to Git and the repository, plus write access to the queue. Without `--shared`, it tries the workspace queue first and falls back on a permissions or read-only error. With `--shared`, it goes directly to `/tmp/git-inbox-<username>` (on this Mac, `/tmp/git-inbox-jostylr`). macOS also calls this `/private/tmp/git-inbox-jostylr`. Both the helper and app reject a symlink, another owner's directory or permissions other than 0700 for the shared inbox.
+The helper needs read access to Git and the repository, plus write access to the queue. Without `--shared`, it tries the workspace queue first and falls back on a permissions or read-only error. With `--shared`, it goes directly to a private per-user inbox under `/tmp`. Custom repository folders use a suffix derived from the folder path. Both the helper and app reject a symlink, another owner's directory or permissions other than 0700 for the shared inbox.
 
 The menu marks these requests **Shared inbox**. Receipts and subsequent review steps stay in the originating folder. No listening port is needed. The folder is private to the account, but other processes running under that account can submit proposals. Check each request before approval. The system can clear temporary files, including receipts, during restarts or cleanup. Sessions on a different machine or with an isolated temporary filesystem cannot use this route.
 
 ## Ask an assistant to send a request
 
-> For this change, queue a local commit through ~/ai-repos/my-helpers/git-inbox/request.py. Include only the files you changed and a meaningful message. Leave approval to me. Report the request ID. Do not push.
+> For this change, queue a local commit through Git Inbox. Include only the files you changed and a meaningful message. Leave approval to me. Report the request ID. Do not push.
 
 To check GitHub access after a local commit, request a push with `--dry-run`. Publishing requires a separate push request without that flag. Future chats need this instruction or a project rule. The app doesn't intercept failed Git commands.
 
@@ -126,17 +146,18 @@ To check GitHub access after a local commit, request a push with `--dry-run`. Pu
 Run the script in a trusted project. Paths after the repository name are relative to that repo. The script expands directories into a fixed list of changed files. With `--all`, review the entire file list carefully, including untracked files. A renamed file may need both its old and new paths.
 
 ```sh
-tool=~/ai-repos/my-helpers/git-inbox/request.py
-"$tool" commit ~/ai-repos/my-helpers/skyscene -m 'Clarify capture controls' -- README.md
-"$tool" commit ~/ai-repos/my-helpers/skyscene --all -m 'Initial SkyScene prototype'
-# Guided sync queues each follow-up for separate approval
-"$tool" sync ~/ai-repos/ratmath
-# Standalone operations stop after the selected step
-"$tool" fetch ~/ai-repos/ratmath
-"$tool" merge ~/ai-repos/ratmath
-"$tool" push ~/ai-repos/ratmath-worlds --dry-run
+tool="$D/request.py"
+python3 -B "$tool" commit . -m 'Clarify controls' -- README.md
+python3 -B "$tool" commit . --all -m 'Initial prototype'
+# Two-way sync can publish local commits
+python3 -B "$tool" sync .
+# Standalone operations
+python3 -B "$tool" fetch .
+python3 -B "$tool" pull .
+python3 -B "$tool" merge .
+python3 -B "$tool" push . --dry-run
 # Only to request a separate live push for approval
-"$tool" push ~/ai-repos/ratmath-worlds
+python3 -B "$tool" push .
 ```
 
 These are independent examples. Submitting a request writes a ticket and prints its path. It does not stage, commit or push. Requests survive app restarts. The history button shows recent decisions. An adjacent `.json.result` file records the outcome for the requesting process. Receipts are informational, never permission to do anything else. The queue contains filenames, messages, branch names and hashes. It does not store the preview. Delete old ticket and result pairs together if you want to clear history.
@@ -146,10 +167,10 @@ These are independent examples. Submitting a request writes a ticket and prints 
 - **Review** computes a local preview. Trust the repository before clicking. Normal Git configuration, filters and hooks can run programs on your Mac. Anyone who can write in the queue can propose an operation. The app doesn't authenticate the sender. Review the actual repository, files, destination and diff. Binary changes appear by name and are not visually inspected by the app.
 - **Approve local commit** stages the named files and commits them locally. A disposable index builds the preview, which can write Git objects while leaving your real staging area intact. Review shows current file contents, which can differ from when the ticket was created. Changes after review, a new HEAD, other staged work, partial staging or an unfinished Git operation can block approval. If a commit fails after staging, inspect the index. Git Inbox never resets it. Avoid concurrent Git operations while approving.
 - **Run dry run only** checks the remote branch over SSH, runs `git push --dry-run --porcelain` on the reviewed commit, then verifies that the remote branch still has the same revision. Git skips pre-push hooks for this test. A successful simulation cannot guarantee acceptance by server-side rules, hooks or branch protection. This request cannot publish anything. Git Inbox 0.1 ignores this request type as invalid. Reopen version 0.2 or later to process it.
-- **Approve push to GitHub** pushes the reviewed commit to the same branch on origin. It requires an existing local tracking ref, a fast-forward relative to that ref, and matching direct SSH fetch and push URLs under jostylr, ratmath or arts-and-ideas-sudbury-school. The preview uses your cached origin ref and never fetches. GitHub can still reject a push. This app uses the Mac's noninteractive SSH environment with strict host-key checking. It has no built-in credentials. No force push, automatic tag following, submodule publishing or pull is offered.
+- **Approve push to GitHub** pushes the reviewed commit to the same branch on origin. It requires an existing local tracking ref, a fast-forward relative to that ref, and matching direct SSH fetch and push URLs for an allowed owner. The preview uses your cached origin ref and never fetches. GitHub can still reject a push. This app uses the Mac's noninteractive SSH environment with strict host-key checking. It has no built-in credentials. No force push, automatic tag following, or automatic submodule publishing is offered.
 - **Dismiss** records a decision without changing the repo. A changed branch or stale proposal needs a fresh request.
 
-For individual commit tickets, commit a submodule first and request the parent's pointer change separately. For grouped branch reviews Git Inbox updates direct submodule pointers in the primary. The app supports attached branches under `~/ai-repos`, up to 1,000 files per request and 4 MiB per preview command. First commits work without a remote. Initial remote setup and resolving conflicts are outside its scope.
+For individual commit tickets, commit a submodule first and request the parent's pointer change separately. For grouped branch reviews Git Inbox updates direct submodule pointers in the primary. The app supports attached branches inside any configured repository folder, up to 1,000 files per request and 4 MiB per preview command. First commits work without a remote. Initial remote setup and resolving conflicts are outside its scope.
 
 ## Build and test
 
@@ -163,3 +184,5 @@ scripts/test-ui.sh
 ```
 
 The integration tests use disposable local repositories under `.build` and check dry runs against a local bare repository. They also push to a private temporary bare repository and verify the destination. Tests never contact GitHub. The UI smoke test renders sample views and checks both queues, receipts and directory safety using disposable folders. The Python tests simulate a workspace write denial and check the fallback.
+
+See [RELEASE.md](RELEASE.md) for source export, signing and distribution.

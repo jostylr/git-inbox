@@ -73,13 +73,13 @@ with TemporaryDirectory(dir=Path(".build").resolve(),prefix="inbox-test-") as tm
     assert not git("status","--porcelain")
     print("PASS all files request")
     valid=proposal(push=True)
-    git("remote","add","origin","git@github.com:ratmath/test-inbox.git")
+    git("remote","add","origin","git@github.com:example-org/test-inbox.git")
     check(valid,"review","No cached")
     git("update-ref","refs/remotes/origin/main","HEAD~1")
-    assert "git@github.com:ratmath/test-inbox.git" in check(valid)
+    assert "git@github.com:example-org/test-inbox.git" in check(valid)
     dry=submit(SimpleNamespace(repo=repo,action="push",dry_run=True,all=False,paths=[],message=None),root,root / "queue")
     assert json.loads(dry.read_text())["action"] == "push-dry-run"
-    assert "git@github.com:ratmath/test-inbox.git" in check(dry)
+    assert "git@github.com:example-org/test-inbox.git" in check(dry)
     remote=root/"remote.git"
     git("clone","-q","--bare",str(repo),str(remote))
     git("remote","set-url","origin",str(remote))
@@ -90,7 +90,7 @@ with TemporaryDirectory(dir=Path(".build").resolve(),prefix="inbox-test-") as tm
         output=subprocess.check_output([".build/runner",root,dry,"dry-local",base],text=True,timeout=15)
         assert expected in output and "Remote unchanged" in output, output
         assert git("--git-dir="+str(remote),"show-ref")==refs
-    git("remote","set-url","origin","git@github.com:ratmath/test-inbox.git")
+    git("remote","set-url","origin","git@github.com:example-org/test-inbox.git")
     print("PASS dry run against local bare remote, fast-forward and up-to-date, no refs changed")
     git("remote","set-url","--push","origin","git@github.com:elsewhere/repo.git")
     check(valid,"review","direct GitHub SSH")

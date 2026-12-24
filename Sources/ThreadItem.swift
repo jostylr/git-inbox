@@ -42,7 +42,16 @@ struct ThreadRequest: Codable, Equatable {
       Set(members.map { $0.repo.lowercased() }).count == members.count
     else { throw Issue("Use distinct repositories.") }
     for (i, m) in members.enumerated() {
-      try m.probe.validate()
+      if m.repo.hasPrefix("//") {
+        let parts = m.repo.dropFirst(2).split(
+          separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        guard i < members.count - 1, parts.count == 2, parts[0].count == 16,
+          parts[0].allSatisfy({ $0.isASCII && $0.isHexDigit })
+        else { throw Issue("Invalid folder identifier.") }
+        try m.probe(named: String(parts[1])).validate()
+      } else {
+        try m.probe.validate()
+      }
       if let digest = m.bundle {
         guard digest.utf8.count == 64, digest.allSatisfy({ $0.isHexDigit && $0.isASCII }) else {
           throw Issue("Invalid bundle identifier.")
@@ -57,8 +66,9 @@ struct ThreadRequest: Codable, Equatable {
   }
 }
 extension BranchSpec {
-  var probe: Proposal {
-    Proposal(repo: repo, branch: branch, head: head, message: "", action: .fetch, files: [])
+  var probe: Proposal { probe(named: repo) }
+  func probe(named name: String) -> Proposal {
+    Proposal(repo: name, branch: branch, head: head, message: "", action: .fetch, files: [])
   }
 }
 

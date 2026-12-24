@@ -31,7 +31,15 @@ struct MergePlan: Equatable {
 struct LocalMerge {
   let root: URL
   init(root: URL = Repository.root) { self.root = root }
-  func repo(_ spec: BranchSpec) throws -> Repository { try Repository(spec.probe, root: root) }
+  func repo(_ spec: BranchSpec) throws -> Repository {
+    let loc = try RepoLocation.resolve(spec.repo, from: root)
+    return try Repository(spec.probe(named: loc.name), root: loc.root)
+  }
+  func displayName(_ name: String) -> String {
+    guard let loc = try? RepoLocation.resolve(name, from: root) else { return "Unavailable folder" }
+    if loc.name == "." { return loc.root.lastPathComponent }
+    return loc.root.path == root.path ? loc.name : loc.root.lastPathComponent + "/" + loc.name
+  }
 
   func snapshot(_ item: ThreadItem) throws {
     guard try ThreadItem.read(item.url) == item, try item.finished() == nil,
@@ -156,7 +164,8 @@ struct LocalMerge {
       "## " + q.title + "\n\nRequested " + q.date + " · " + q.thread + "\n\n" + q.text + "\n"
     for b in list {
       out +=
-        "\n### " + b.spec.repo + " · " + b.spec.branch + (b.preview == nil ? "" : " (bundle)")
+        "\n### " + displayName(b.spec.repo) + " · " + b.spec.branch
+        + (b.preview == nil ? "" : " (bundle)")
         + "\n\n"
       if b.commits.isEmpty { out += "Primary repository for this request.\n" }
       for c in b.commits { out += "- `" + c.short + "` " + c.subject + "\n" }
@@ -195,14 +204,15 @@ struct LocalMerge {
           throw Issue("Split this review into smaller groups.")
         }
         list.append(b)
-      } catch { throw Issue(s.repo + " · " + error.localizedDescription) }
+      } catch { throw Issue(displayName(s.repo) + " · " + error.localizedDescription) }
     }
     let p = list.last!
     let r = try p.preview?.repository ?? repo(p.spec)
     _ = try history(r, tree: p.tree)
-    let prefix = p.spec.repo + "/"
+    let prefix = p.spec.repo == "." ? "" : p.spec.repo + "/"
     var pins = [Pin]()
-    for (i, b) in list.dropLast().enumerated() where b.spec.repo.hasPrefix(prefix) {
+    for (i, b) in list.dropLast().enumerated()
+    where !b.spec.repo.hasPrefix("//") && b.spec.repo.hasPrefix(prefix) {
       let path = String(b.spec.repo.dropFirst(prefix.count))
       let row = try r.line(["ls-tree", p.tree, "--", path])
       if row.isEmpty {
@@ -302,7 +312,8 @@ struct LocalMerge {
     guard try r.line(["rev-parse", "--verify", "refs/heads/" + s.importName]) == s.head else {
       throw Issue("Inspect the imported branch before retrying.")
     }
-    return "Saved local branch " + s.importName + " in " + s.repo + ". Main and checkout unchanged."
+    return "Saved local branch " + s.importName + " in " + displayName(s.repo)
+      + ". Main and checkout unchanged."
   }
 
   func apply(
@@ -328,7 +339,8 @@ struct LocalMerge {
         guard try refs(r, b.spec) == b.checkout else { throw Issue("The checkout changed.") }
       }
       var message =
-        "Merged into main · " + b.id + " " + result.prefix(10) + "\nReconciled " + match.short
+        "Merged into main · " + displayName(b.id) + " " + result.prefix(10) + "\nReconciled "
+        + match.short
         + " · Backup: " + backup
       if deleteBranches && b.canRemove {
         do {
@@ -340,7 +352,7 @@ struct LocalMerge {
     }
     for b in fresh.branches {
       do { try clean(repo(b.spec)) } catch {
-        throw Issue(b.id + " · " + error.localizedDescription)
+        throw Issue(displayName(b.id) + " · " + error.localizedDescription)
       }
     }
     for b in fresh.branches {
@@ -356,13 +368,13 @@ struct LocalMerge {
     let heads = try prepare(fresh)
     for (i, b) in fresh.branches.enumerated() {
       do { try checkCheckout(repo(b.spec), b, heads[i]) } catch {
-        throw Issue(b.id + " · " + error.localizedDescription)
+        throw Issue(displayName(b.id) + " · " + error.localizedDescription)
       }
     }
     var done = [String]()
     for (i, b) in fresh.branches.enumerated() {
       let s = b.spec
-      progress("Merging " + b.id)
+      progress("Merging " + displayName(b.id))
       do {
         try snapshot(fresh.item)
         let r = try repo(s)
@@ -382,10 +394,10 @@ struct LocalMerge {
         guard try r.line(["rev-parse", "HEAD"]) == heads[i] else {
           throw Issue("Unexpected merge result.")
         }
-        done.append(b.id + " " + heads[i].prefix(10))
+        done.append(displayName(b.id) + " " + heads[i].prefix(10))
       } catch {
         throw Issue(
-          b.id + " · " + error.localizedDescription + "\nCompleted merges: "
+          displayName(b.id) + " · " + error.localizedDescription + "\nCompleted merges: "
             + (done.isEmpty ? "none" : done.joined(separator: ", "))
             + ". No branches removed. Check the checkout before retrying.")
       }
@@ -396,8 +408,8 @@ struct LocalMerge {
       for (i, b) in fresh.branches.enumerated() where !b.spec.recordOnly && b.preview == nil {
         do {
           try remove(b, heads[i])
-          removed.append(b.spec.repo + "/" + b.spec.branch)
-        } catch { kept.append(b.spec.repo + "/" + b.spec.branch) }
+          removed.append(displayName(b.spec.repo) + "/" + b.spec.branch)
+        } catch { kept.append(displayName(b.spec.repo) + "/" + b.spec.branch) }
       }
     }
     var result = "Merged into main · " + done.joined(separator: ", ")

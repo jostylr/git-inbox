@@ -9,7 +9,33 @@ import SwiftUI
     try fm.createDirectory(at: dir, withIntermediateDirectories: false)
     defer { try? fm.removeItem(at: dir) }
     _ = NSApplication.shared
+    let cfg = dir.appendingPathComponent("preferences/settings.json")
+    let workspace = Workspace(root: dir.path, owners: ["team-name"])
+    try workspace.save(to: cfg)
+    let loaded = try Workspace.load(cfg)
+    precondition(loaded == workspace && workspace.permits("git@github.com:Team-Name/project.git"))
+    precondition(!workspace.permits("git@github.com:another/project.git"))
+    precondition(!workspace.permits("git@github.com:team-name/project.git\nother"))
+    precondition(!workspace.permits("git@github.com:team-name/nested/path"))
+    precondition(!Workspace(root: dir.path, owners: []).permits("git@github.com:team-name/repo"))
+    precondition(Workspace.sharedSuffix(dir.path) != Workspace.sharedSuffix(Workspace.legacy))
+    precondition((try? Workspace(root: "/", owners: []).validate()) == nil)
+    precondition((try? Workspace(root: dir.path, owners: ["*"]).validate()) == nil)
+    print("PASS saved workspace, owner allowlist, private shared namespaces and invalid settings")
+    Workspace.current = loaded
     let inbox = Inbox(queue: dir)
+    let nested = Workspace(
+      root: dir.path, owners: [], additionalRoots: [cfg.deletingLastPathComponent().path])
+    precondition((try? nested.validate()) == nil)
+    let otherRoot = dir.appendingPathComponent("SecondWorkspace")
+    try fm.createDirectory(at: otherRoot, withIntermediateDirectories: false)
+    let multi = Workspace(
+      root: otherRoot.path, owners: loaded.owners,
+      additionalRoots: [cfg.deletingLastPathComponent().path])
+    try multi.save(to: cfg)
+    let restored = try Workspace.load(cfg)
+    precondition(restored == multi && restored.roots.count == 2)
+    print("PASS 0.9 migration and multi-folder settings round trip")
     precondition(inbox.pending.isEmpty)
     let item = Proposal(
       repo: "my-helpers/example", branch: "main", head: "", message: "Add the image picker",
@@ -31,6 +57,12 @@ import SwiftUI
         to: URL(fileURLWithPath: ".build/" + name + ".png"))
       print("PASS", name, view.bounds)
     }
+    Workspace.current = nil
+    inbox.settingUp = true
+    inbox.setupDraft.roots = ["/Projects/Personal", "/Projects/Team", "/Volumes/Work/Research"]
+    try render("setup")
+    inbox.settingUp = false
+    Workspace.current = loaded
     try render("waiting")
     inbox.selected = ticket
     inbox.review = Review(
@@ -117,7 +149,7 @@ import SwiftUI
         members: []))
     let permission = try send(
       ThreadRequest(
-        kind: .notify, thread: "SkyScene · photo export", title: "access",
+        kind: .notify, thread: "Gallery · photo export", title: "access",
         text: "Please grant Photos access in the simulator to test the export.", date: stamp,
         members: []))
     let member = BranchSpec(
@@ -185,20 +217,28 @@ import SwiftUI
       commit: "379aa78cb3", fileCount: 255, remaining: "+example")
     try render("matching-review", box: demo)
     demo.closeThread(bundled)
+    let merged = try send(thread.message)
+    try merged.respond("Merged into main · demo/calendar abc123, demo def456")
+    demo.refresh()
+    precondition(demo.recentMerges.map(\.name) == ["demo/calendar", "demo"] && demo.gitCount == 0)
+    demo.syncFeedback[demo.recentMerges[0]] = "Synced"
+    demo.syncFeedback[demo.recentMerges[1]] = "No remote configured"
+    demo.notice = "Synced · demo/calendar · main\nFetched abc123 · 0 ahead, 0 behind · Up to date"
+    try render("recent", box: demo)
     let dry = Proposal(
-      repo: "ratmath", branch: "main", head: String(repeating: "a", count: 40), message: "",
+      repo: "example-org", branch: "main", head: String(repeating: "a", count: 40), message: "",
       action: .dryRun, files: [])
     try JSONEncoder().encode(dry).write(to: url, options: .atomic)
     inbox.refresh()
     inbox.reset()
     inbox.selected = inbox.pending.first!
     inbox.review = Review(
-      tree: "", target: "git@github.com:ratmath/ratmath.git", summary: "Sample push test",
+      tree: "", target: "git@github.com:example-org/example-org.git", summary: "Sample push test",
       detail: "")
     try render("dry-run")
-    for action: Action in [.sync, .merge, .publishMerge] {
+    for action: Action in [.sync, .pull, .merge, .publishMerge] {
       let item = Proposal(
-        repo: "ratmath", branch: "main", head: String(repeating: "e", count: 40), message: "",
+        repo: "example-org", branch: "main", head: String(repeating: "e", count: 40), message: "",
         action: action, files: [],
         candidate: action.isolated ? String(repeating: "b", count: 40) : nil)
       try JSONEncoder().encode(item).write(to: url, options: .atomic)
@@ -206,13 +246,13 @@ import SwiftUI
       inbox.refresh()
       inbox.selected = inbox.pending.first!
       inbox.review = Review(
-        tree: "", target: "git@github.com:ratmath/ratmath.git",
+        tree: "", target: "git@github.com:example-org/example-org.git",
         summary: "2 ahead · 6 behind · origin/main", detail: "Test preview",
         plan: action == .merge ? .isolate : .basic)
       try render(action.rawValue)
       if action == .merge {
         inbox.review = Review(
-          tree: "", target: "git@github.com:ratmath/ratmath.git", summary: "Keep edits",
+          tree: "", target: "git@github.com:example-org/example-org.git", summary: "Keep edits",
           detail: "Test preview", plan: .reconcile)
         try render("reconcile")
       }

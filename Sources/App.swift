@@ -6,7 +6,8 @@ extension Action {
     switch self {
     case .commit: return "Commit"
     case .fetch: return "Fetch from origin"
-    case .sync: return "Sync · Fetch first"
+    case .sync: return "Sync · Can push"
+    case .pull: return "Pull only"
     case .merge: return "Merge from origin"
     case .dryRun: return "Push dry run only"
     case .testMerge: return "Test prepared merge"
@@ -17,7 +18,7 @@ extension Action {
   var icon: String {
     switch self {
     case .commit: return "doc.badge.plus"
-    case .fetch, .sync: return "arrow.down.circle"
+    case .fetch, .sync, .pull: return "arrow.down.circle"
     case .merge: return "arrow.triangle.merge"
     case .dryRun, .testMerge: return "checkmark.shield"
     case .push, .publishMerge: return "arrow.up.circle"
@@ -26,7 +27,9 @@ extension Action {
   func button(_ plan: Review.Plan) -> String {
     switch self {
     case .commit: return "Approve local commit"
-    case .fetch, .sync: return "Fetch from GitHub"
+    case .fetch: return "Fetch from GitHub"
+    case .pull: return "Pull only"
+    case .sync: return "Fetch step by step"
     case .merge:
       switch plan {
       case .isolate: return "Create separate merge branch"
@@ -52,6 +55,9 @@ extension Action {
   @Published var threadDiff: String?
   @Published var diffTitle = ""
   @Published var pending: [Ticket] = []
+  @Published var recentMerges: [RepoLocation] = []
+  @Published var syncFeedback: [RepoLocation: String] = [:]
+  @Published var syncProgress = ""
   @Published var history: [Receipt] = []
   @Published var selected: Ticket?
   @Published var review: Review?
@@ -67,22 +73,58 @@ extension Action {
   @Published var groupProgress = ""
   @Published var stopGroup = false
   private var timer: Timer?
-  static let sharedDirectory = URL(fileURLWithPath: "/tmp", isDirectory: true)
-    .resolvingSymlinksInPath()
-    .appendingPathComponent("git-inbox-" + NSUserName(), isDirectory: true)
-  let queue: URL
-  let shared: URL?
+  var setupDraft = SetupDraft()
+  @Published var settingUp = false
+  static var sharedDirectory: URL { InboxFolder(root: Repository.root).shared! }
+  var folders: [InboxFolder]
+  var queue: URL { folders[0].queue }
+  var shared: URL? { folders[0].shared }
+  func folder(for directory: URL) throws -> InboxFolder {
+    guard
+      let folder = folders.first(where: {
+        $0.directories.contains(where: { $0.path == directory.path })
+      }),
+      Workspace.available(folder.root.path)
+    else { throw Issue("The repository folder is unavailable or no longer allowed.") }
+    return folder
+  }
+  func label(_ location: RepoLocation) -> String {
+    guard folders.count > 1 else {
+      return location.name == "." ? location.root.lastPathComponent : location.name
+    }
+    let leaf = location.root.lastPathComponent
+    let same = folders.filter { $0.root.lastPathComponent == leaf }
+    let prefix = same.count > 1 ? location.root.path : leaf
+    return location.name == "." ? prefix : prefix + " › " + location.name
+  }
+  func label(_ name: String, in file: URL) -> String {
+    guard let folder = try? folder(for: file.deletingLastPathComponent()),
+      let loc = try? RepoLocation.resolve(name, from: folder.root)
+    else { return "Unavailable folder" }
+    return label(loc)
+  }
+  func isShared(_ url: URL) -> Bool {
+    folders.contains { $0.shared?.path == url.deletingLastPathComponent().path }
+  }
+
   init(queue: URL? = nil, shared: URL? = nil) {
-    self.queue = queue ?? Repository.root.appendingPathComponent("tmp/git-inbox")
-    self.shared = shared ?? (queue == nil ? Self.sharedDirectory : nil)
+    if let queue {
+      folders = [InboxFolder(root: Repository.root, queue: queue, shared: shared)]
+    } else {
+      folders = InboxFolder.configured()
+    }
+    settingUp = queue == nil && Workspace.current == nil
+    if settingUp && FileManager.default.fileExists(atPath: Workspace.file.path) {
+      error = "Check your saved settings and reconnect the repository folder before continuing."
+    }
     refresh()
     timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
       Task { @MainActor in self?.refresh() }
     }
   }
   func checkDirectory(_ dir: URL, create: Bool = false) throws {
-    guard dir.path == queue.path || dir.path == shared?.path,
-      dir.resolvingSymlinksInPath().path == dir.path
+    let folder = try folder(for: dir)
+    guard dir.resolvingSymlinksInPath().path == dir.path
     else {
       throw Issue("An inbox path is outside the allowed locations or is a symbolic link.")
     }
@@ -91,7 +133,7 @@ extension Action {
       try fm.createDirectory(
         at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
-    if dir.path == shared?.path && fm.fileExists(atPath: dir.path) {
+    if dir.path == folder.shared?.path && fm.fileExists(atPath: dir.path) {
       let attr = try fm.attributesOfItem(atPath: dir.path)
       guard attr[.type] as? FileAttributeType == .typeDirectory,
         (attr[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
@@ -102,83 +144,112 @@ extension Action {
     }
   }
   func refresh() {
-    guard !busy else { return }
+    guard !busy, !settingUp else { return }
     let fm = FileManager.default
     var tickets = [Ticket]()
     var results = [Receipt]()
+    var origins = [String: String]()
+    var merged = [(Date, [RepoLocation])]()
     var invalid = 0
     var issues = [String]()
     var foundGroups = [PushGroup]()
     var messages = [ThreadItem]()
-    for queue in [self.queue, shared].compactMap({ $0 }) {
-      do {
-        try checkDirectory(queue)
-        if fm.fileExists(atPath: queue.path) {
-          let files = try fm.contentsOfDirectory(
-            at: queue, includingPropertiesForKeys: [.contentModificationDateKey],
-            options: .skipsHiddenFiles)
-          // Answer a short-lived connectivity probe without invoking Git or adding a decision.
-          for entry in files where entry.pathExtension == "probe" {
-            guard UUID(uuidString: entry.deletingPathExtension().lastPathComponent) != nil,
-              (try? ThreadItem.bytes(entry, 4)) == Data("ping".utf8)
-            else { continue }
-            let answer = entry.appendingPathExtension("result")
-            let version =
-              Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-              ?? "test"
-            if !fm.fileExists(atPath: answer.path) {
-              try? Data(("Git Inbox " + version).utf8).write(
-                to: answer, options: .withoutOverwriting)
-            }
-          }
-          for entry in files where entry.pathExtension == "inbox" {
-            let url = queue.appendingPathComponent(entry.lastPathComponent, isDirectory: false)
-            do {
-              let item = try ThreadItem.read(url)
-              if let done = try item.finished() {
-                results.append(done)
-              } else {
-                messages.append(item)
+    for source in folders {
+      guard Workspace.available(source.root.path) else {
+        issues.append("Folder unavailable · " + source.root.path)
+        continue
+      }
+      for queue in source.directories {
+        do {
+          try checkDirectory(queue)
+          if fm.fileExists(atPath: queue.path) {
+            let files = try fm.contentsOfDirectory(
+              at: queue, includingPropertiesForKeys: [.contentModificationDateKey],
+              options: .skipsHiddenFiles)
+            // Answer a short-lived connectivity probe without invoking Git or adding a decision.
+            for entry in files where entry.pathExtension == "probe" {
+              guard UUID(uuidString: entry.deletingPathExtension().lastPathComponent) != nil,
+                (try? ThreadItem.bytes(entry, 4)) == Data("ping".utf8)
+              else { continue }
+              let answer = entry.appendingPathExtension("result")
+              let version =
+                Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                ?? "test"
+              if !fm.fileExists(atPath: answer.path) {
+                try? Data(("Git Inbox " + version).utf8).write(
+                  to: answer, options: .withoutOverwriting)
               }
-            } catch { invalid += 1 }
-          }
-          let firstResult = results.count
-          var all = [Ticket]()
-          // Foundation lists /tmp items as /private/tmp on macOS. Keep the
-          // validated directory spelling without resolving an individual symlink.
-          for entry in files where entry.pathExtension == "json" {
-            let url = queue.appendingPathComponent(entry.lastPathComponent, isDirectory: false)
-            guard let t = try? Ticket.read(url) else {
-              invalid += 1
-              continue
             }
-            all.append(t)
-            let reply = url.appendingPathExtension("result")
-            if let attr = try? reply.resourceValues(forKeys: [
-              .fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey,
-            ]),
-              attr.isRegularFile == true, attr.isSymbolicLink == false,
-              (attr.fileSize ?? Int.max) < 16384,
-              let data = try? Data(contentsOf: reply),
-              let receipt = try? JSONDecoder().decode(Receipt.self, from: data), receipt.id == t.id
-            {
-              results.append(receipt)
-            } else {
-              tickets.append(t)
+            for entry in files where entry.pathExtension == "inbox" {
+              let url = queue.appendingPathComponent(entry.lastPathComponent, isDirectory: false)
+              do {
+                let item = try ThreadItem.read(url)
+                if let done = try item.finished() {
+                  results.append(done)
+                  origins[done.id] = source.root.path
+                  if done.result.hasPrefix("Merged into main · ") {
+                    merged.append(
+                      (
+                        done.date,
+                        item.message.members.compactMap {
+                          try? RepoLocation.resolve($0.repo, from: source.root)
+                        }
+                      ))
+                  }
+                } else {
+                  messages.append(item)
+                }
+              } catch { invalid += 1 }
             }
-          }
-          for f in files where f.pathExtension == "gitbatch" {
-            do {
-              let manifest = queue.appendingPathComponent(f.lastPathComponent, isDirectory: false)
-              if let group = try PushGroup.resolve(
-                manifest, all: all, results: Array(results.dropFirst(firstResult)))
+            let firstResult = results.count
+            var all = [Ticket]()
+            // Foundation lists /tmp items as /private/tmp on macOS. Keep the
+            // validated directory spelling without resolving an individual symlink.
+            for entry in files where entry.pathExtension == "json" {
+              let url = queue.appendingPathComponent(entry.lastPathComponent, isDirectory: false)
+              guard let t = try? Ticket.read(url) else {
+                invalid += 1
+                continue
+              }
+              all.append(t)
+              let reply = url.appendingPathExtension("result")
+              if let attr = try? reply.resourceValues(forKeys: [
+                .fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey,
+              ]),
+                attr.isRegularFile == true, attr.isSymbolicLink == false,
+                (attr.fileSize ?? Int.max) < 16384,
+                let data = try? Data(contentsOf: reply),
+                let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
+                receipt.id == t.id
               {
-                foundGroups.append(group)
+                results.append(receipt)
+                origins[receipt.id] = source.root.path
+                if t.proposal.action == .merge, t.proposal.branch == "main",
+                  receipt.result.hasPrefix("Updated main to ")
+                {
+                  merged.append(
+                    (receipt.date, [RepoLocation(root: source.root, name: t.proposal.repo)]))
+                }
+              } else {
+                tickets.append(t)
               }
-            } catch { issues.append(error.localizedDescription) }
+            }
+            for f in files where f.pathExtension == "gitbatch" {
+              do {
+                let manifest = queue.appendingPathComponent(f.lastPathComponent, isDirectory: false)
+                if let group = try PushGroup.resolve(
+                  manifest, all: all, results: Array(results.dropFirst(firstResult)),
+                  directProject: fm.fileExists(
+                    atPath: source.root.appendingPathComponent(".git").path)
+                    ? source.root.lastPathComponent : nil)
+                {
+                  foundGroups.append(group)
+                }
+              } catch { issues.append(error.localizedDescription) }
+            }
           }
-        }
-      } catch { issues.append(error.localizedDescription) }
+        } catch { issues.append(error.localizedDescription) }
+      }
     }
     if invalid > 0 { issues.append("Ignored \(invalid) invalid request file(s).") }
     warning = issues.joined(separator: " ")
@@ -204,7 +275,13 @@ extension Action {
       reset()
       error = "This review was replaced or closed."
     }
-    history = results.sorted { $0.date > $1.date }
+    var names = Set<RepoLocation>()
+    let recent = merged.sorted { $0.0 > $1.0 }.flatMap { $0.1 }.filter { names.insert($0).inserted }
+    if recentMerges != recent { recentMerges = recent }
+    history = results.map { entry in
+      guard folders.count > 1, let folder = origins[entry.id] else { return entry }
+      return Receipt(id: entry.id, result: entry.result + "\n" + folder, date: entry.date)
+    }.sorted { $0.date > $1.date }
     if let t = selected, !pending.contains(t) {
       reset()
       error = "This request was removed or replaced."
@@ -223,6 +300,7 @@ extension Action {
     review = nil
     error = ""
     notice = ""
+    syncProgress = ""
     showLog = false
   }
   func saveReceipt(_ t: Ticket, _ text: String) throws {
@@ -237,7 +315,7 @@ extension Action {
   func finish(_ t: Ticket, _ result: String) {
     let text = result + " · " + t.proposal.repo + " / " + t.proposal.branch
     reset()
-    notice = text
+    notice = result + " · " + label(t.proposal.repo, in: t.url) + " / " + t.proposal.branch
     do {
       try saveReceipt(t, text)
     } catch {
@@ -260,87 +338,131 @@ extension Action {
     refresh()
   }
 
-  func chooseRepo() {
+  func chooseRepo(in source: InboxFolder) {
     let panel = NSOpenPanel()
-    panel.directoryURL = Repository.root
+    panel.directoryURL = source.root
     panel.canChooseFiles = false
     panel.canChooseDirectories = true
     panel.allowsMultipleSelection = false
-    panel.prompt = "Queue sync"
+    panel.prompt = "Sync"
     panel.message =
-      "Choose a trusted Git repository under ~/ai-repos. You’ll review each step before it runs."
+      "Select a trusted repository under \(source.root.path). Sync may fast-forward the current branch or test and push its local commits to origin."
     NSApp.activate(ignoringOtherApps: true)
     panel.begin { [weak self] response in
       guard response == .OK, let url = panel.url?.resolvingSymlinksInPath(), let self else {
         return
       }
       do {
-        let prefix = Repository.root.path + "/"
-        guard url.path.hasPrefix(prefix),
+        let prefix = source.root.path + "/"
+        guard url.path == source.root.path || url.path.hasPrefix(prefix),
           FileManager.default.fileExists(atPath: url.appendingPathComponent(".git").path)
         else {
-          throw Issue("Choose a repository root inside ~/ai-repos.")
+          throw Issue("Choose a repository inside the configured folder.")
         }
-        let task = Process()
-        let output = Pipe()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        task.arguments = ["--no-optional-locks", "-C", url.path, "log", "-1", "--format=%H"]
-        task.standardOutput = output
-        task.standardInput = FileHandle.nullDevice
-        try task.run()
-        let head = String(
-          decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
-        task.waitUntilExit()
-        guard task.terminationStatus == 0 else {
-          throw Issue("Choose a branch with at least one commit.")
-        }
-        let probe = Proposal(
-          repo: String(url.path.dropFirst(prefix.count)), branch: "main", head: head, message: "",
-          action: .sync, files: [])
-        let ref = try Repository(probe).git(["symbolic-ref", "HEAD"]).trimmingCharacters(
-          in: .whitespacesAndNewlines)
-        guard ref.hasPrefix("refs/heads/") else { throw Issue("Select a local branch first.") }
-        self.reset()
-        try self.enqueue(
-          Proposal(
-            repo: probe.repo, branch: String(ref.dropFirst(11)), head: head, message: "",
-            action: .sync, files: []))
+        self.startSync(
+          url.path == source.root.path ? "." : String(url.path.dropFirst(prefix.count)),
+          root: source.root, requireMain: false)
       } catch { self.error = error.localizedDescription }
     }
   }
-  func run(_ t: Ticket, approved: Review? = nil) {
+
+  func startSync(_ name: String, root: URL = Repository.root, requireMain: Bool = true) {
+    guard !busy, let folder = folders.first(where: { $0.root.path == root.path }) else { return }
+    reset()
+    let location = RepoLocation(root: root, name: name)
+    syncFeedback[location] = nil
+    do {
+      let p = try Repository.syncProposal(name, requireMain: requireMain, root: root)
+      try enqueue(p, in: folder.queue)
+      let t = try pendingTicket(p, in: folder.queue)
+      run(t, sync: true)
+    } catch {
+      self.error = label(location) + " · " + error.localizedDescription
+      syncFeedback[location] = error.localizedDescription
+    }
+  }
+
+  private func pendingTicket(_ p: Proposal, in dir: URL) throws -> Ticket {
+    guard
+      let t = pending.first(where: {
+        $0.proposal == p && $0.url.deletingLastPathComponent().path == dir.path
+      })
+    else { throw Issue("Could not locate the queued request.") }
+    return t
+  }
+
+  func run(_ t: Ticket, approved: Review? = nil, sync: Bool = false, previous: String = "") {
     guard !busy else { return }
     busy = true
     error = ""
-    notice = ""
+    notice = previous
     selected = t
     review = nil
+    syncProgress = ""
     Task {
       do {
         try checkDirectory(t.url.deletingLastPathComponent())
-        let result: (Review?, String?, Proposal?) = try await Task.detached(
+        let root = try folder(for: t.url.deletingLastPathComponent()).root
+        let location = RepoLocation(root: root, name: t.proposal.repo)
+        if t.proposal.branch == "main", sync || approved != nil {
+          syncFeedback[location] = nil
+        }
+        let result: (Review?, SyncOutcome?) = try await Task.detached(
           priority: .userInitiated
         ) {
-          guard t.url.resolvingSymlinksInPath().path == t.url.path,
-            try Ticket.read(t.url) == t
-          else { throw Issue("Request changed. Review again.") }
-          let repo = try Repository(t.proposal)
+          try t.checkPending()
+          let repo = try Repository(t.proposal, root: root)
+          if sync || (approved != nil && t.proposal.action == .pull) {
+            return (
+              nil,
+              try repo.sync(ticket: t, reviewed: approved) { progress in
+                Task { @MainActor in
+                  if self.busy && self.selected == t { self.syncProgress = progress }
+                }
+              }
+            )
+          }
           if let approved {
             let status = try repo.approve(approved)
-            do { return (nil, status, try repo.next(after: approved, result: status)) } catch {
-              return (nil, status + ". Follow-up paused. " + error.localizedDescription, nil)
+            do {
+              return (
+                nil,
+                SyncOutcome(status: status, next: try repo.next(after: approved, result: status))
+              )
+            } catch {
+              return (
+                nil,
+                SyncOutcome(
+                  status: status + ". Follow-up paused.", problem: error.localizedDescription)
+              )
             }
           }
-          return (try repo.review(), nil, nil)
+          return (try repo.review(), nil)
         }.value
         busy = false
-        if let status = result.1 {
-          finish(t, status)
-          if let next = result.2 {
-            do { try enqueue(next, in: t.url.deletingLastPathComponent()) } catch {
+        if let result = result.1 {
+          let synced =
+            result.synced
+            || (t.proposal.action == .push && t.proposal.guided == true && result.problem == nil)
+          let heading = "Synced · " + label(location) + " · " + t.proposal.branch
+          finish(t, (synced ? "Synced · " : "") + result.status)
+          if synced { notice = heading + "\n" + result.status }
+          if t.proposal.branch == "main" {
+            if synced {
+              syncFeedback[location] = "Synced"
+            } else if t.proposal.action == .sync && (result.next != nil || result.problem != nil) {
+              syncFeedback[location] = "Sync paused"
+            }
+          }
+          if let problem = result.problem { self.error = problem }
+          if let next = result.next, self.error.isEmpty {
+            do {
+              let directory = t.url.deletingLastPathComponent()
+              try enqueue(next, in: directory)
+              run(try pendingTicket(next, in: directory), previous: notice)
+            } catch {
               self.error =
-                "Step completed. Could not queue the next review. " + error.localizedDescription
+                "Step completed. Could not open the next review. " + error.localizedDescription
             }
           }
         } else {
@@ -361,7 +483,13 @@ extension Action {
             known.first { msg.localizedCaseInsensitiveContains($0) } ?? "See Git Inbox for details"
           finish(t, "Dry run failed. " + reason)
         }
-        self.error = error.localizedDescription
+        self.error = label(t.proposal.repo, in: t.url) + " · " + error.localizedDescription
+        if sync, t.proposal.branch == "main",
+          let owner = try? folder(for: t.url.deletingLastPathComponent())
+        {
+          syncFeedback[RepoLocation(root: owner.root, name: t.proposal.repo)] =
+            error.localizedDescription
+        }
         if approved != nil && !t.proposal.action.isTest {
           self.error += "\nCheck the repository before retrying."
         }
@@ -414,14 +542,67 @@ struct DiffView: NSViewRepresentable {
   }
 }
 
+struct RecentMerges: View {
+  private func statusColor(_ note: String) -> Color {
+    switch note {
+    case "Synced": return .green
+    case "No remote configured", "No origin remote configured": return .red
+    default: return .orange
+    }
+  }
+
+  @ObservedObject var box: Inbox
+  var body: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      Label("Recently merged · main", systemImage: "arrow.triangle.merge").font(.headline)
+      Text(
+        "Sync pulls incoming commits or tests and pushes all local commits when only one side changed."
+      ).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      ScrollView {
+        VStack(spacing: 6) {
+          ForEach(box.recentMerges, id: \.self) { name in
+            HStack {
+              VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: box.label(name)).lineLimit(1).truncationMode(.middle).help(
+                  name.url.path)
+                if let note = box.syncFeedback[name] {
+                  Label(
+                    note,
+                    systemImage: note == "Synced"
+                      ? "checkmark.circle.fill" : "exclamationmark.triangle"
+                  )
+                  .font(.caption).foregroundStyle(statusColor(note))
+                  .lineLimit(1).help(note)
+                }
+              }
+              Spacer()
+              Button("Sync") { box.startSync(name.name, root: name.root) }.buttonStyle(
+                .borderedProminent
+              )
+              .accessibilityLabel("Sync main in " + box.label(name))
+            }.frame(height: 38)
+          }
+        }
+      }.frame(height: CGFloat(min(3, box.recentMerges.count)) * 44)
+    }.padding(10).background(Color.teal.opacity(0.075), in: RoundedRectangle(cornerRadius: 10))
+  }
+}
+
+private func shellPath(_ path: String) -> String {
+  "'" + path.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
+}
+
 struct Tray: View {
   @ObservedObject var box: Inbox
   var body: some View {
+    if box.settingUp { Setup(box: box, draft: box.setupDraft) } else { inboxBody }
+  }
+  var inboxBody: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         Image(systemName: "tray.full.fill").foregroundStyle(.teal)
         Text("Git Inbox").font(.title3.bold())
-        Text("0.8").font(.caption).foregroundStyle(.secondary)
+        Text("0.10").font(.caption).foregroundStyle(.secondary)
         Spacer()
         if box.busy {
           ProgressView().controlSize(.small)
@@ -433,12 +614,19 @@ struct Tray: View {
           Button {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(
-              "Use Git Inbox for this task. Follow ~/ai-repos/my-helpers/git-inbox/THREADS.md. For authorized commits use a dedicated branch, or a separate clone and a bundle if the original Git metadata is read-only. Send one review for related repositories and notify me there if you need input or access. Leave merges, deletion and publishing for my separate approval.",
+              "Use Git Inbox for this task. Follow \(Inbox.helpers.appendingPathComponent("THREADS.md").path). For authorized commits use a dedicated branch, or a separate clone and a bundle if the original Git metadata is read-only. Send one review for related repositories and notify me there if you need input or access. Leave merges, deletion and publishing for my separate approval.",
               forType: .string)
             box.notice = "Copied Git Inbox instructions to paste into a thread."
           } label: {
             Image(systemName: "doc.on.doc")
           }.help("Copy thread instructions").accessibilityLabel("Copy thread instructions")
+          Button {
+            box.reset()
+            box.setupDraft = SetupDraft()
+            box.settingUp = true
+          } label: {
+            Image(systemName: "gearshape")
+          }.help("Settings").accessibilityLabel("Settings")
           Button {
             box.showLog = true
           } label: {
@@ -464,7 +652,8 @@ struct Tray: View {
       if !box.notice.isEmpty {
         Label(
           box.notice,
-          systemImage: box.notice.hasPrefix("Dry run failed")
+          systemImage: box.notice.hasPrefix("Dry run failed") || box.notice.contains("interrupted")
+            || box.notice.contains("paused")
             ? "exclamationmark.triangle" : "checkmark.circle.fill"
         ).foregroundStyle(.primary).lineLimit(3).fixedSize(horizontal: false, vertical: true)
           .textSelection(.enabled)
@@ -506,22 +695,25 @@ struct Tray: View {
           }.frame(height: min(330, CGFloat(box.alerts.count) * 145))
         }
       } else if box.gitCount == 0 {
-        VStack(spacing: 8) {
-          Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(.teal)
-          Text("No requests waiting").font(.headline)
-          Text("New proposals appear here automatically.").foregroundStyle(.secondary)
-          Button("Copy example command") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(
-              "~/ai-repos/my-helpers/git-inbox/request.py commit ~/ai-repos/my-helpers/skyscene --all -m 'Initial SkyScene prototype'",
-              forType: .string)
-          }
-        }.padding(.vertical, 18).frame(maxWidth: .infinity)
+        if box.recentMerges.isEmpty {
+          VStack(spacing: 8) {
+            Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(.teal)
+            Text("No requests waiting").font(.headline)
+            Text("New proposals appear here automatically.").foregroundStyle(.secondary)
+            Button("Copy fetch request") {
+              NSPasteboard.general.clearContents()
+              NSPasteboard.general.setString(
+                "python3 -B " + shellPath(Inbox.helpers.appendingPathComponent("request.py").path)
+                  + " fetch .",
+                forType: .string)
+            }
+          }.padding(.vertical, 18).frame(maxWidth: .infinity)
+        }
       } else {
         ForEach(box.groups) { group in
           HStack {
             VStack(alignment: .leading, spacing: 3) {
-              Text(group.project + " · " + group.heading).font(.headline)
+              Text(box.label(group.project, in: group.url) + " · " + group.heading).font(.headline)
               Text("\(group.completed) of \(group.ids.count) complete").font(.caption)
                 .foregroundStyle(.secondary)
             }
@@ -537,29 +729,50 @@ struct Tray: View {
           LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(box.requests) { item in ThreadRow(box: box, item: item) }
             ForEach(box.pending) { ticket in
-              title(ticket.proposal)
-              if ticket.url.deletingLastPathComponent().path == box.shared?.path {
+              title(ticket)
+              if box.isShared(ticket.url) {
                 Label("Shared inbox", systemImage: "tray.2").font(.caption).foregroundStyle(
                   .secondary)
               }
               HStack {
                 Button("Dismiss") { box.finish(ticket, "Dismissed") }
                 Spacer()
-                Button("Review…") { box.run(ticket) }.buttonStyle(.borderedProminent)
+                Button("Review…") { box.run(ticket) }
+                if [.sync, .pull, .fetch].contains(ticket.proposal.action) {
+                  Button(
+                    ticket.proposal.action == .sync
+                      ? "Sync" : ticket.proposal.action == .pull ? "Pull only" : "Fetch"
+                  ) {
+                    box.run(ticket, sync: true)
+                  }.buttonStyle(.borderedProminent)
+                }
               }
               Divider()
             }
           }
         }.frame(
-          height: min(350, CGFloat(box.pending.count) * 132 + CGFloat(box.requests.count) * 190))
+          height: min(
+            box.recentMerges.isEmpty ? 350 : 215,
+            CGFloat(box.pending.count) * 132 + CGFloat(box.requests.count) * 190))
+      }
+      if box.atHome && !box.showingAttention && !box.recentMerges.isEmpty {
+        RecentMerges(box: box)
       }
       Divider()
       HStack {
-        Label("Manual approval", systemImage: "hand.raised").font(.caption).foregroundStyle(
+        Label("User approval", systemImage: "hand.raised").font(.caption).foregroundStyle(
           .secondary)
         Spacer()
         if box.atHome {
-          Button("Sync a repository…") { box.chooseRepo() }.disabled(box.busy)
+          if box.folders.count > 1 {
+            Menu("Sync a repository…") {
+              ForEach(box.folders, id: \.root) { folder in
+                Button(folder.root.path) { box.chooseRepo(in: folder) }
+              }
+            }.fixedSize().disabled(box.busy)
+          } else {
+            Button("Sync a repository…") { box.chooseRepo(in: box.folders[0]) }.disabled(box.busy)
+          }
         }
         Button("Quit") { NSApp.terminate(nil) }.disabled(box.busy)
       }
@@ -568,9 +781,10 @@ struct Tray: View {
         && box.threadItem == nil ? 420 : 640
     ).onAppear { box.refresh() }
   }
-  @ViewBuilder func title(_ p: Proposal) -> some View {
+  @ViewBuilder func title(_ ticket: Ticket) -> some View {
+    let p = ticket.proposal
     VStack(alignment: .leading, spacing: 5) {
-      Text(verbatim: p.repo).font(.headline).textSelection(.enabled)
+      Text(verbatim: box.label(p.repo, in: ticket.url)).font(.headline).textSelection(.enabled)
       HStack {
         Label(
           p.action == .commit
@@ -586,15 +800,19 @@ struct Tray: View {
   }
   @ViewBuilder func detail(_ ticket: Ticket) -> some View {
     let p = ticket.proposal
-    title(p)
+    title(ticket)
     if let review = box.review {
       if p.action != .commit {
         Text(verbatim: "\(review.target) → \(p.branch)").font(
           .system(.callout, design: .monospaced)
         ).textSelection(.enabled)
-        if p.action == .sync || p.action == .fetch {
+        if [.sync, .pull, .fetch].contains(p.action) {
           Label(
-            "Refresh the remote branch information. Your checkout and index stay unchanged.",
+            p.action == .sync
+              ? "Sync can fast-forward or dry-run and publish local commits. Use Fetch step by step to approve each change."
+              : p.action == .pull
+                ? "Fetch and fast-forward a clean checkout only. Nothing will be pushed."
+                : "Refresh the remote branch information. Your checkout and index stay unchanged.",
             systemImage: "arrow.down.circle"
           ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else if review.plan == .reconcile {
@@ -630,13 +848,18 @@ struct Tray: View {
       HStack {
         Button("Dismiss") { box.finish(ticket, "Dismissed") }
         Spacer()
+        if p.action == .sync {
+          Button("Sync") { box.run(ticket, approved: review, sync: true) }.buttonStyle(
+            .borderedProminent)
+        }
         Button(p.action.button(review.plan)) {
           box.run(ticket, approved: review)
         }.buttonStyle(.borderedProminent).tint(
           p.action == .commit ? Color(red: 0.01, green: 0.44, blue: 0.43) : .indigo)
       }
     } else if box.busy {
-      Text("Working with Git…").foregroundStyle(.secondary)
+      Text(box.syncProgress.isEmpty ? "Working with Git…" : box.syncProgress).foregroundStyle(
+        .secondary)
     } else {
       HStack {
         Button("Dismiss") { box.finish(ticket, "Dismissed") }

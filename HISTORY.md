@@ -30,3 +30,23 @@ This review covers the Git Inbox source only. The pending paper review can be ap
 ### my-helpers/git-inbox · work/reconcile-matching-edits
 
 - `85709ca186` Reconcile exact local snapshots during Git Inbox branch and bundle reviews
+
+## Git Inbox 0.10 · Multiple folders, one-click sync and visible results
+
+Requested 2026-12-24T18:54:12Z · Git Inbox development
+
+Sync recent merges with one click. Fast-forward clean incoming changes or dry-run, publish and verify clean outgoing commits. Open the next preview automatically for guided steps. Pause for divergence, local edits and outgoing submodule changes. Allow fetch and pull-only requests.
+
+Watch multiple parent folders and individual checkouts in one menu. Keep separate queues, label same-name repositories and support grouped reviews across folders. Show Synced with the repository and branch after success, or No remote configured when origin is absent and there are no remotes.
+
+Include optional Codex onboarding, allowed GitHub owners, portable helpers, source export and distribution instructions. Existing 0.9 settings carry over. All 84 automated checks passed, including disposable remotes, same-name repositories and removal and restoration of a folder. Verified a universal local build and source ZIP.
+
+Missing remote warnings now appear in red. Synced stays green and Sync paused stays orange. All 23 tray checks passed after the color change.
+
+Approval merges all three commits locally. No GitHub publication or Apple notarization. Quit and reopen Git Inbox for 0.10 if still running an earlier version.
+
+### my-helpers/git-inbox · work/one-click-sync
+
+- `aed3f80f0e` Add one-click sync, workspace setup and portable Git Inbox distribution
+- `0deee44c9f` Watch multiple repository folders and show explicit per-repository sync results
+- `0f711918eb` Show missing Git remotes in red in the sync menu
