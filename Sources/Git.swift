@@ -6,7 +6,7 @@ struct Issue: LocalizedError {
   init(_ text: String) { errorDescription = text }
 }
 enum Action: String, Codable {
-  case commit, push, fetch, merge, sync
+  case commit, push, fetch, merge, sync, pull
   case testMerge = "merged-dry-run"
   case publishMerge = "merged-push"
   var isTest: Bool { self == .dryRun || self == .testMerge }
@@ -56,7 +56,7 @@ struct Proposal: Codable, Equatable {
     case .commit:
       guard !files.isEmpty, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       else { throw Issue("Missing files or commit message.") }
-    case .push, .dryRun, .sync, .merge, .fetch, .testMerge, .publishMerge:
+    case .push, .dryRun, .sync, .pull, .merge, .fetch, .testMerge, .publishMerge:
       guard files.isEmpty, message.isEmpty, !head.isEmpty else {
         throw Issue("Invalid branch proposal.")
       }
@@ -95,8 +95,9 @@ struct Repository {
     static let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
       .appendingPathComponent("repos")
   #else
-    static let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-      "ai-repos")
+    static var root: URL {
+      URL(fileURLWithPath: Workspace.current?.root ?? Workspace.legacy, isDirectory: true)
+    }
   #endif
   let path, boundary: URL
   let q: Proposal
@@ -112,7 +113,7 @@ struct Repository {
     else { throw Issue("Missing repository or indirect path.") }
   }
 
-  // No shell. Git runs only after the user selects Review on a trusted repository.
+  // No shell. Git runs only after the user acts on a trusted repository.
   @discardableResult
   func git(
     _ args: [String], index: String? = nil, accepting: Set<Int32> = [0],
@@ -250,12 +251,18 @@ struct Repository {
     return Review(tree: tree, target: "", summary: summary, detail: patch)
   }
   private func origin() throws -> String {
+    guard
+      try line(["config", "--type=bool", "--default=false", "--get", "remote.origin.mirror"])
+        == "false"
+    else {
+      throw Issue("Mirror remotes are unsupported.")
+    }
     let target = try line(["remote", "get-url", "--push", "--all", "origin"])
     #if BATCH_FIXTURE
       guard boundary.lastPathComponent == "repos",
         boundary.deletingLastPathComponent().lastPathComponent.hasPrefix("batch-test-"),
         target == path.path + ".git", try line(["remote", "get-url", "--all", "origin"]) == target,
-        target == q.expectedTarget
+        q.expectedTarget == nil || target == q.expectedTarget
       else { throw Issue("Fixture requires an isolated local remote.") }
       return target
     #else
@@ -266,14 +273,14 @@ struct Repository {
           return target
         }
       #endif
-      guard
-        target.range(
-          of: #"^git@github\.com:(jostylr|ratmath|arts-and-ideas-sudbury-school)/[A-Za-z0-9_.-]+$"#,
-          options: .regularExpression) != nil,
-        !target.contains("\n"), try line(["remote", "get-url", "--all", "origin"]) == target
-      else {
+      #if INBOX_TEST
+        let allowed = Workspace(root: boundary.path, owners: ["example-org"]).permits(target)
+      #else
+        let allowed = Workspace.current?.permits(target) == true
+      #endif
+      guard allowed, try line(["remote", "get-url", "--all", "origin"]) == target else {
         throw Issue(
-          "This operation requires one direct GitHub SSH destination in your personal, RatMath or school account."
+          "Use one direct GitHub SSH destination for fetch and push. Check allowed owners in Settings."
         )
       }
       if let expected = q.expectedTarget, expected != target {
@@ -294,6 +301,7 @@ struct Repository {
     }
     return ""
   }
+  func cachedAfterFetch() throws -> String { try revision(tracking) }
   func cached() throws -> String {
     let base = try revision(tracking)
     if let expected = q.expectedBase, expected != base {
@@ -318,10 +326,12 @@ struct Repository {
     return Review(
       tree: base, target: target, summary: label,
       detail:
-        "Fetch only refs/heads/\(q.branch) into \(tracking).\nNo pull, checkout, tag updates or submodule fetches.\n"
+        "Fetch only refs/heads/\(q.branch) into \(tracking).\nThe fetch leaves files, tags and submodules alone.\n"
         + (q.action == .sync
-          ? "\nGit Inbox will queue the next step for review if needed.\nEach change needs a separate approval."
-          : ""))
+          ? "\nGuided fetch opens the next preview for approval. Sync can also publish local commits."
+          : q.action == .pull
+            ? "\nPull also fast-forwards a clean checkout when only origin is ahead. Never pushes."
+            : ""))
   }
   private func fetch(_ seen: Review) throws -> String {
     // An explicit URL and empty refmap prevent extra configured mappings.
@@ -364,6 +374,9 @@ struct Repository {
       )
     }
   }
+  func checkoutStatus() throws -> String {
+    try git(["status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none"])
+  }
   private func mergeReview() throws -> Review {
     let target = try origin()
     let base = try cached()
@@ -372,9 +385,7 @@ struct Repository {
     guard behind > 0 else {
       throw Issue("No incoming commits. The local branch already includes origin.")
     }
-    let status = try git([
-      "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none",
-    ])
+    let status = try checkoutStatus()
     let tree: String
     var plan: Review.Plan
     var note: String
@@ -513,7 +524,7 @@ struct Repository {
     try checkHead()
     switch q.action {
     case .commit: return try commitReview()
-    case .fetch, .sync: return try fetchReview()
+    case .fetch, .sync, .pull: return try fetchReview()
     case .merge: return try mergeReview()
     default: return try pushReview()
     }
@@ -531,7 +542,7 @@ struct Repository {
       }
       try git(["commit", "--cleanup=verbatim", "-m", q.message])
       return "Committed " + (try line(["rev-parse", "--short", "HEAD"]))
-    case .sync, .fetch: return try fetch(seen)
+    case .sync, .pull, .fetch: return try fetch(seen)
     case .merge: return try merge(seen)
     case .dryRun, .testMerge:
       return try testPush(seen)
@@ -555,9 +566,9 @@ struct Repository {
     }
   }
 
-  // Prepare a proposal only. No follow-up runs until a fresh review and approval.
+  // Prepare the next step, pinning the fetched revision and destination.
   func next(after seen: Review, result: String) throws -> Proposal? {
-    guard q.action == .sync || q.guided == true else { return nil }
+    guard q.action == .sync || q.action == .pull || q.guided == true else { return nil }
     guard try line(["symbolic-ref", "HEAD"]) == remoteRef else {
       throw Issue("Branch changed. Start a new sync.")
     }
@@ -566,9 +577,10 @@ struct Repository {
     let next: Action
     var prepared: String?
     switch q.action {
-    case .sync:
+    case .sync, .pull:
       guard head == q.head else { throw Issue("The local branch changed during fetch.") }
       let (ahead, behind) = try counts(head, base)
+      if q.action == .pull && ahead > 0 { return nil }
       if behind > 0 { next = .merge } else if ahead > 0 { next = .dryRun } else { return nil }
     case .merge:
       guard base == seen.incoming else { throw Issue("Origin changed. Start a new sync.") }
@@ -599,6 +611,7 @@ struct Repository {
     }
     return Proposal(
       repo: q.repo, branch: q.branch, head: head, message: "", action: next, files: [],
-      guided: true, expectedBase: base, expectedTarget: seen.target, candidate: prepared)
+      guided: q.action != .pull, expectedBase: base, expectedTarget: seen.target,
+      candidate: prepared)
   }
 }

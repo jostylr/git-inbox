@@ -14,6 +14,7 @@ import tempfile
 import time
 import uuid
 
+sys.dont_write_bytecode = True  # Keep bundled helpers and their signature intact.
 from request import ROOT, QUEUE, SHARED
 
 
@@ -65,7 +66,7 @@ def member(repo, branch, primary=False):
     repo = Path(repo).expanduser().resolve(strict=True)
     rel = repo.relative_to(ROOT)
     require(rel.parts and (repo/".git").exists() and git(repo, "rev-parse", "--show-toplevel") == str(repo),
-            "Select a repository root under ~/ai-repos.")
+            "Select a repository root inside the configured repository folder.")
     if not branch:
         branch = git(repo, "branch", "--show-current")
     base = git(repo, "rev-parse", "--verify", "refs/heads/main^{commit}")
@@ -89,7 +90,7 @@ def package(target, path, branch, clone, files):
     rel = repo.relative_to(ROOT)
     require(rel.parts and (repo / ".git").exists() and
             git(repo, "rev-parse", "--show-toplevel") == str(repo),
-            "Choose the original repository under ~/ai-repos.")
+            "Choose the original repository inside the configured repository folder.")
     base = git(repo, "rev-parse", "--verify", "refs/heads/main^{commit}")
     source = Path(path).expanduser().resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="inbox-package-") as tmp:

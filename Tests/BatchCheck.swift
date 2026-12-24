@@ -85,6 +85,9 @@ import Foundation
     branches.openThread(thread, approval: proposed)
     try await idle()
     precondition(branches.atHome && branches.gitCount == 0 && branches.history.count == 1)
+    precondition(branches.recentMerges == ["first", "primary"])
+    precondition(Inbox(queue: branches.queue).recentMerges == branches.recentMerges)
+    print("PASS recent merges survive restart in component-first order")
     print("PASS review to commit patch to grouped merge in the app model")
     let packages = Inbox(queue: root.appendingPathComponent("packaged"))
     guard let packed = packages.requests.first else { throw Issue("Missing bundle") }
@@ -97,6 +100,7 @@ import Foundation
     guard packages.gitCount == 0, packages.notice.hasPrefix("Saved local branch") else {
       throw Issue(packages.error)
     }
+    precondition(packages.recentMerges.isEmpty)
     print("PASS approved bundle save through the menu model")
     let matched = Inbox(queue: root.appendingPathComponent("matching"))
     guard let t = matched.requests.first else { throw Issue("Missing matching review") }
@@ -111,5 +115,78 @@ import Foundation
       throw Issue(matched.error)
     }
     print("PASS matching bundle approval, backup and receipt in app model")
+    let quick = Inbox(queue: root.appendingPathComponent("quick"))
+    func settle() async throws {
+      while quick.busy { try await Task.sleep(nanoseconds: 25_000_000) }
+      guard quick.error.isEmpty else { throw Issue(quick.error) }
+    }
+    func request(_ name: String, _ action: Action) async throws {
+      let p = try Repository.syncProposal(name, requireMain: true)
+      try quick.enqueue(
+        Proposal(repo: name, branch: p.branch, head: p.head, message: "", action: action, files: [])
+      )
+      guard quick.pending.count == 1 && !quick.busy else {
+        throw Issue("Expected one waiting request")
+      }
+      quick.run(quick.pending[0], sync: true)
+      try await settle()
+    }
+    try await request("ahead", .pull)
+    precondition(quick.notice.contains("No pull or push") && quick.pending.isEmpty)
+    quick.startSync("ahead")
+    try await settle()
+    guard quick.notice.contains("Dry run passed · Pushed and verified") else {
+      throw Issue(quick.notice)
+    }
+    quick.startSync("ahead")
+    try await settle()
+    precondition(quick.notice.contains("Up to date"))
+    print("PASS pull-only never publishes, explicit sync tests and verifies a push, repeat is idle")
+    try await request("behind", .fetch)
+    precondition(quick.notice.contains("1 behind") && quick.pending.isEmpty)
+    try await request("behind", .pull)
+    precondition(quick.notice.contains("Updated main") && quick.pending.isEmpty)
+    quick.startSync("incoming")
+    try await settle()
+    precondition(quick.notice.contains("Updated main") && quick.pending.isEmpty)
+    print("PASS separate fetch, pull and automatic fast-forward")
+    try await request("diverged", .pull)
+    precondition(quick.notice.contains("1 ahead, 1 behind") && quick.pending.isEmpty)
+    quick.startSync("diverged")
+    try await settle()
+    precondition(quick.review?.plan == .merge && quick.notice.contains("Both sides"))
+    quick.run(quick.selected!, approved: quick.review!)
+    try await settle()
+    precondition(
+      quick.selected?.proposal.action == .dryRun && quick.review != nil
+        && quick.notice.contains("Updated main"))
+    quick.run(quick.selected!, approved: quick.review!)
+    try await settle()
+    precondition(
+      quick.selected?.proposal.action == .push && quick.review != nil
+        && quick.notice.contains("Dry run passed"))
+    quick.finish(quick.selected!, "Dismissed")
+    print("PASS divergence opens merge, dry run and live previews in sequence without publishing")
+    for name in ["dirty", "pins"] {
+      quick.startSync(name)
+      try await settle()
+      precondition(quick.selected?.proposal.action == .dryRun && quick.review != nil)
+      quick.finish(quick.selected!, "Dismissed")
+    }
+    print("PASS local edits and outgoing gitlinks pause before dry run")
+    let stale = try Repository.syncProposal("replaced", requireMain: true)
+    try quick.enqueue(stale)
+    let requestToReplace = quick.pending[0]
+    let changed = try Repository(stale).sync(ticket: requestToReplace, reviewed: nil) { progress in
+      if progress.contains("Pushing and verifying") {
+        try? Data("{}".utf8).write(to: requestToReplace.url, options: .atomic)
+      }
+    }
+    precondition(changed.status.contains("Dry run passed") && changed.problem != nil)
+    quick.refresh()
+    print("PASS replaced sync ticket stops a live push after successful dry run")
+    quick.startSync("wrong-branch")
+    precondition(!quick.error.isEmpty && !quick.busy && quick.pending.isEmpty)
+    print("PASS recent shortcut refuses a different checkout")
   }
 }

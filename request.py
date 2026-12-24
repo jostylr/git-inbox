@@ -2,6 +2,7 @@
 """Place a proposal in Git Inbox. No staging, commits, network or app launching."""
 import argparse
 import json
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -12,10 +13,27 @@ import stat
 import tempfile
 import uuid
 
-ROOT = (Path.home() / "ai-repos").resolve()
+LEGACY = (Path.home() / "ai-repos").resolve()
+SETTINGS = Path.home() / ".config/git-inbox/settings.json"
+
+
+def workspace(path):
+    try:
+        data = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return LEGACY
+    root = Path(data["root"])
+    if (not root.is_absolute() or root in (Path("/"), Path.home())
+            or not root.is_dir() or root.resolve() != root):
+        raise ValueError("Choose an existing repository folder in Git Inbox settings.")
+    return root
+
+
+ROOT = workspace(SETTINGS)
 QUEUE = ROOT / "tmp/git-inbox"
 # Resolve the system /tmp alias on macOS, never the private inbox itself.
-SHARED = Path("/tmp").resolve() / ("git-inbox-" + pwd.getpwuid(os.getuid()).pw_name)
+SUFFIX = "" if ROOT == LEGACY else "-" + hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
+SHARED = Path("/tmp").resolve() / ("git-inbox-" + pwd.getpwuid(os.getuid()).pw_name + SUFFIX)
 
 
 def publish(queue, payload):
@@ -42,7 +60,7 @@ def submit(args, root=ROOT, queue=QUEUE):
     repo = Path(args.repo).resolve(strict=True)
     rel = repo.relative_to(root)
     if not rel.parts or not (repo / ".git").exists():
-        raise ValueError("Select a Git repository under ~/ai-repos")
+        raise ValueError("Select a Git repository inside the configured repository folder")
 
     def git(*argv):
         return subprocess.check_output(
@@ -88,7 +106,7 @@ def submit(args, root=ROOT, queue=QUEUE):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["commit", "push", "fetch", "merge", "sync"])
+    parser.add_argument("action", choices=["commit", "push", "fetch", "pull", "merge", "sync"])
     parser.add_argument("repo", help="repository root")
     parser.add_argument("paths", nargs="*", help="paths relative to the repository root")
     parser.add_argument("-m", "--message")

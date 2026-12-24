@@ -11,9 +11,11 @@ import json
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import time
 import uuid
 
+sys.dont_write_bytecode = True  # Keep bundled helpers and their signature intact.
 from request import QUEUE, ROOT, publish
 
 
@@ -30,7 +32,7 @@ def git(repo, *args):
 
 def proposal(repo, action, guided=False):
     relative = str(repo.relative_to(ROOT))
-    require(repo != ROOT and (repo / ".git").exists(), "Choose a repository under ~/ai-repos.")
+    require(repo != ROOT and (repo / ".git").exists(), "Choose a repository inside the configured repository folder.")
     branch = git(repo, "symbolic-ref", "--short", "HEAD")
     head = git(repo, "rev-parse", "HEAD")
     base = git(repo, "rev-parse", "refs/remotes/origin/" + branch)

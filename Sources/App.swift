@@ -6,7 +6,8 @@ extension Action {
     switch self {
     case .commit: return "Commit"
     case .fetch: return "Fetch from origin"
-    case .sync: return "Sync · Fetch first"
+    case .sync: return "Sync · Can push"
+    case .pull: return "Pull only"
     case .merge: return "Merge from origin"
     case .dryRun: return "Push dry run only"
     case .testMerge: return "Test prepared merge"
@@ -17,7 +18,7 @@ extension Action {
   var icon: String {
     switch self {
     case .commit: return "doc.badge.plus"
-    case .fetch, .sync: return "arrow.down.circle"
+    case .fetch, .sync, .pull: return "arrow.down.circle"
     case .merge: return "arrow.triangle.merge"
     case .dryRun, .testMerge: return "checkmark.shield"
     case .push, .publishMerge: return "arrow.up.circle"
@@ -26,7 +27,9 @@ extension Action {
   func button(_ plan: Review.Plan) -> String {
     switch self {
     case .commit: return "Approve local commit"
-    case .fetch, .sync: return "Fetch from GitHub"
+    case .fetch: return "Fetch from GitHub"
+    case .pull: return "Pull only"
+    case .sync: return "Fetch step by step"
     case .merge:
       switch plan {
       case .isolate: return "Create separate merge branch"
@@ -52,6 +55,8 @@ extension Action {
   @Published var threadDiff: String?
   @Published var diffTitle = ""
   @Published var pending: [Ticket] = []
+  @Published var recentMerges: [String] = []
+  @Published var syncProgress = ""
   @Published var history: [Receipt] = []
   @Published var selected: Ticket?
   @Published var review: Review?
@@ -67,14 +72,24 @@ extension Action {
   @Published var groupProgress = ""
   @Published var stopGroup = false
   private var timer: Timer?
-  static let sharedDirectory = URL(fileURLWithPath: "/tmp", isDirectory: true)
-    .resolvingSymlinksInPath()
-    .appendingPathComponent("git-inbox-" + NSUserName(), isDirectory: true)
-  let queue: URL
-  let shared: URL?
+  var setupDraft = SetupDraft()
+  @Published var settingUp = false
+  static var sharedDirectory: URL {
+    URL(fileURLWithPath: "/tmp", isDirectory: true)
+      .resolvingSymlinksInPath()
+      .appendingPathComponent(
+        "git-inbox-" + NSUserName() + Workspace.sharedSuffix(Repository.root.path),
+        isDirectory: true)
+  }
+  var queue: URL
+  var shared: URL?
   init(queue: URL? = nil, shared: URL? = nil) {
     self.queue = queue ?? Repository.root.appendingPathComponent("tmp/git-inbox")
     self.shared = shared ?? (queue == nil ? Self.sharedDirectory : nil)
+    settingUp = queue == nil && Workspace.current == nil
+    if settingUp && FileManager.default.fileExists(atPath: Workspace.file.path) {
+      error = "Check your saved settings and reconnect the repository folder before continuing."
+    }
     refresh()
     timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
       Task { @MainActor in self?.refresh() }
@@ -102,10 +117,11 @@ extension Action {
     }
   }
   func refresh() {
-    guard !busy else { return }
+    guard !busy, !settingUp else { return }
     let fm = FileManager.default
     var tickets = [Ticket]()
     var results = [Receipt]()
+    var merged = [(Date, [String])]()
     var invalid = 0
     var issues = [String]()
     var foundGroups = [PushGroup]()
@@ -137,6 +153,9 @@ extension Action {
               let item = try ThreadItem.read(url)
               if let done = try item.finished() {
                 results.append(done)
+                if done.result.hasPrefix("Merged into main · ") {
+                  merged.append((done.date, item.message.members.map(\.repo)))
+                }
               } else {
                 messages.append(item)
               }
@@ -163,6 +182,11 @@ extension Action {
               let receipt = try? JSONDecoder().decode(Receipt.self, from: data), receipt.id == t.id
             {
               results.append(receipt)
+              if t.proposal.action == .merge, t.proposal.branch == "main",
+                receipt.result.hasPrefix("Updated main to ")
+              {
+                merged.append((receipt.date, [t.proposal.repo]))
+              }
             } else {
               tickets.append(t)
             }
@@ -204,6 +228,9 @@ extension Action {
       reset()
       error = "This review was replaced or closed."
     }
+    var names = Set<String>()
+    let recent = merged.sorted { $0.0 > $1.0 }.flatMap { $0.1 }.filter { names.insert($0).inserted }
+    if recentMerges != recent { recentMerges = recent }
     history = results.sorted { $0.date > $1.date }
     if let t = selected, !pending.contains(t) {
       reset()
@@ -223,6 +250,7 @@ extension Action {
     review = nil
     error = ""
     notice = ""
+    syncProgress = ""
     showLog = false
   }
   func saveReceipt(_ t: Ticket, _ text: String) throws {
@@ -266,9 +294,9 @@ extension Action {
     panel.canChooseFiles = false
     panel.canChooseDirectories = true
     panel.allowsMultipleSelection = false
-    panel.prompt = "Queue sync"
+    panel.prompt = "Sync"
     panel.message =
-      "Choose a trusted Git repository under ~/ai-repos. You’ll review each step before it runs."
+      "Select a trusted repository under \(Repository.root.path). Sync may fast-forward the current branch or test and push its local commits to origin."
     NSApp.activate(ignoringOtherApps: true)
     panel.begin { [weak self] response in
       guard response == .OK, let url = panel.url?.resolvingSymlinksInPath(), let self else {
@@ -279,68 +307,88 @@ extension Action {
         guard url.path.hasPrefix(prefix),
           FileManager.default.fileExists(atPath: url.appendingPathComponent(".git").path)
         else {
-          throw Issue("Choose a repository root inside ~/ai-repos.")
+          throw Issue("Choose a repository inside the configured folder.")
         }
-        let task = Process()
-        let output = Pipe()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        task.arguments = ["--no-optional-locks", "-C", url.path, "log", "-1", "--format=%H"]
-        task.standardOutput = output
-        task.standardInput = FileHandle.nullDevice
-        try task.run()
-        let head = String(
-          decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
-        task.waitUntilExit()
-        guard task.terminationStatus == 0 else {
-          throw Issue("Choose a branch with at least one commit.")
-        }
-        let probe = Proposal(
-          repo: String(url.path.dropFirst(prefix.count)), branch: "main", head: head, message: "",
-          action: .sync, files: [])
-        let ref = try Repository(probe).git(["symbolic-ref", "HEAD"]).trimmingCharacters(
-          in: .whitespacesAndNewlines)
-        guard ref.hasPrefix("refs/heads/") else { throw Issue("Select a local branch first.") }
-        self.reset()
-        try self.enqueue(
-          Proposal(
-            repo: probe.repo, branch: String(ref.dropFirst(11)), head: head, message: "",
-            action: .sync, files: []))
+        self.startSync(String(url.path.dropFirst(prefix.count)), requireMain: false)
       } catch { self.error = error.localizedDescription }
     }
   }
-  func run(_ t: Ticket, approved: Review? = nil) {
+
+  func startSync(_ name: String, requireMain: Bool = true) {
+    guard !busy else { return }
+    reset()
+    do {
+      let p = try Repository.syncProposal(name, requireMain: requireMain)
+      try enqueue(p)
+      let t = try pendingTicket(p, in: queue)
+      run(t, sync: true)
+    } catch { self.error = error.localizedDescription }
+  }
+
+  private func pendingTicket(_ p: Proposal, in dir: URL) throws -> Ticket {
+    guard
+      let t = pending.first(where: {
+        $0.proposal == p && $0.url.deletingLastPathComponent().path == dir.path
+      })
+    else { throw Issue("Could not locate the queued request.") }
+    return t
+  }
+
+  func run(_ t: Ticket, approved: Review? = nil, sync: Bool = false, previous: String = "") {
     guard !busy else { return }
     busy = true
     error = ""
-    notice = ""
+    notice = previous
     selected = t
     review = nil
+    syncProgress = ""
     Task {
       do {
         try checkDirectory(t.url.deletingLastPathComponent())
-        let result: (Review?, String?, Proposal?) = try await Task.detached(
+        let result: (Review?, SyncOutcome?) = try await Task.detached(
           priority: .userInitiated
         ) {
-          guard t.url.resolvingSymlinksInPath().path == t.url.path,
-            try Ticket.read(t.url) == t
-          else { throw Issue("Request changed. Review again.") }
+          try t.checkPending()
           let repo = try Repository(t.proposal)
+          if sync || (approved != nil && t.proposal.action == .pull) {
+            return (
+              nil,
+              try repo.sync(ticket: t, reviewed: approved) { progress in
+                Task { @MainActor in
+                  if self.busy && self.selected == t { self.syncProgress = progress }
+                }
+              }
+            )
+          }
           if let approved {
             let status = try repo.approve(approved)
-            do { return (nil, status, try repo.next(after: approved, result: status)) } catch {
-              return (nil, status + ". Follow-up paused. " + error.localizedDescription, nil)
+            do {
+              return (
+                nil,
+                SyncOutcome(status: status, next: try repo.next(after: approved, result: status))
+              )
+            } catch {
+              return (
+                nil,
+                SyncOutcome(
+                  status: status + ". Follow-up paused.", problem: error.localizedDescription)
+              )
             }
           }
-          return (try repo.review(), nil, nil)
+          return (try repo.review(), nil)
         }.value
         busy = false
-        if let status = result.1 {
-          finish(t, status)
-          if let next = result.2 {
-            do { try enqueue(next, in: t.url.deletingLastPathComponent()) } catch {
+        if let result = result.1 {
+          finish(t, result.status)
+          if let problem = result.problem { self.error = problem }
+          if let next = result.next, self.error.isEmpty {
+            do {
+              let directory = t.url.deletingLastPathComponent()
+              try enqueue(next, in: directory)
+              run(try pendingTicket(next, in: directory), previous: notice)
+            } catch {
               self.error =
-                "Step completed. Could not queue the next review. " + error.localizedDescription
+                "Step completed. Could not open the next review. " + error.localizedDescription
             }
           }
         } else {
@@ -414,14 +462,45 @@ struct DiffView: NSViewRepresentable {
   }
 }
 
+struct RecentMerges: View {
+  @ObservedObject var box: Inbox
+  var body: some View {
+    VStack(alignment: .leading, spacing: 7) {
+      Label("Recently merged · main", systemImage: "arrow.triangle.merge").font(.headline)
+      Text(
+        "Sync pulls incoming commits or tests and pushes all local commits when only one side changed."
+      ).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      ScrollView {
+        VStack(spacing: 6) {
+          ForEach(box.recentMerges, id: \.self) { name in
+            HStack {
+              Text(verbatim: name).lineLimit(1).truncationMode(.middle).help(name)
+              Spacer()
+              Button("Sync") { box.startSync(name) }.buttonStyle(.borderedProminent)
+                .accessibilityLabel("Sync main in " + name)
+            }.frame(height: 28)
+          }
+        }
+      }.frame(height: CGFloat(min(3, box.recentMerges.count)) * 34)
+    }.padding(10).background(Color.teal.opacity(0.075), in: RoundedRectangle(cornerRadius: 10))
+  }
+}
+
+private func shellPath(_ path: String) -> String {
+  "'" + path.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
+}
+
 struct Tray: View {
   @ObservedObject var box: Inbox
   var body: some View {
+    if box.settingUp { Setup(box: box, draft: box.setupDraft) } else { inboxBody }
+  }
+  var inboxBody: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         Image(systemName: "tray.full.fill").foregroundStyle(.teal)
         Text("Git Inbox").font(.title3.bold())
-        Text("0.8").font(.caption).foregroundStyle(.secondary)
+        Text("0.9").font(.caption).foregroundStyle(.secondary)
         Spacer()
         if box.busy {
           ProgressView().controlSize(.small)
@@ -433,12 +512,19 @@ struct Tray: View {
           Button {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(
-              "Use Git Inbox for this task. Follow ~/ai-repos/my-helpers/git-inbox/THREADS.md. For authorized commits use a dedicated branch, or a separate clone and a bundle if the original Git metadata is read-only. Send one review for related repositories and notify me there if you need input or access. Leave merges, deletion and publishing for my separate approval.",
+              "Use Git Inbox for this task. Follow \(Inbox.helpers.appendingPathComponent("THREADS.md").path). For authorized commits use a dedicated branch, or a separate clone and a bundle if the original Git metadata is read-only. Send one review for related repositories and notify me there if you need input or access. Leave merges, deletion and publishing for my separate approval.",
               forType: .string)
             box.notice = "Copied Git Inbox instructions to paste into a thread."
           } label: {
             Image(systemName: "doc.on.doc")
           }.help("Copy thread instructions").accessibilityLabel("Copy thread instructions")
+          Button {
+            box.reset()
+            box.setupDraft = SetupDraft()
+            box.settingUp = true
+          } label: {
+            Image(systemName: "gearshape")
+          }.help("Settings").accessibilityLabel("Settings")
           Button {
             box.showLog = true
           } label: {
@@ -506,17 +592,20 @@ struct Tray: View {
           }.frame(height: min(330, CGFloat(box.alerts.count) * 145))
         }
       } else if box.gitCount == 0 {
-        VStack(spacing: 8) {
-          Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(.teal)
-          Text("No requests waiting").font(.headline)
-          Text("New proposals appear here automatically.").foregroundStyle(.secondary)
-          Button("Copy example command") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(
-              "~/ai-repos/my-helpers/git-inbox/request.py commit ~/ai-repos/my-helpers/skyscene --all -m 'Initial SkyScene prototype'",
-              forType: .string)
-          }
-        }.padding(.vertical, 18).frame(maxWidth: .infinity)
+        if box.recentMerges.isEmpty {
+          VStack(spacing: 8) {
+            Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(.teal)
+            Text("No requests waiting").font(.headline)
+            Text("New proposals appear here automatically.").foregroundStyle(.secondary)
+            Button("Copy fetch request") {
+              NSPasteboard.general.clearContents()
+              NSPasteboard.general.setString(
+                "python3 -B " + shellPath(Inbox.helpers.appendingPathComponent("request.py").path)
+                  + " fetch .",
+                forType: .string)
+            }
+          }.padding(.vertical, 18).frame(maxWidth: .infinity)
+        }
       } else {
         ForEach(box.groups) { group in
           HStack {
@@ -545,17 +634,30 @@ struct Tray: View {
               HStack {
                 Button("Dismiss") { box.finish(ticket, "Dismissed") }
                 Spacer()
-                Button("Review…") { box.run(ticket) }.buttonStyle(.borderedProminent)
+                Button("Review…") { box.run(ticket) }
+                if [.sync, .pull, .fetch].contains(ticket.proposal.action) {
+                  Button(
+                    ticket.proposal.action == .sync
+                      ? "Sync" : ticket.proposal.action == .pull ? "Pull only" : "Fetch"
+                  ) {
+                    box.run(ticket, sync: true)
+                  }.buttonStyle(.borderedProminent)
+                }
               }
               Divider()
             }
           }
         }.frame(
-          height: min(350, CGFloat(box.pending.count) * 132 + CGFloat(box.requests.count) * 190))
+          height: min(
+            box.recentMerges.isEmpty ? 350 : 215,
+            CGFloat(box.pending.count) * 132 + CGFloat(box.requests.count) * 190))
+      }
+      if box.atHome && !box.showingAttention && !box.recentMerges.isEmpty {
+        RecentMerges(box: box)
       }
       Divider()
       HStack {
-        Label("Manual approval", systemImage: "hand.raised").font(.caption).foregroundStyle(
+        Label("User approval", systemImage: "hand.raised").font(.caption).foregroundStyle(
           .secondary)
         Spacer()
         if box.atHome {
@@ -592,9 +694,13 @@ struct Tray: View {
         Text(verbatim: "\(review.target) → \(p.branch)").font(
           .system(.callout, design: .monospaced)
         ).textSelection(.enabled)
-        if p.action == .sync || p.action == .fetch {
+        if [.sync, .pull, .fetch].contains(p.action) {
           Label(
-            "Refresh the remote branch information. Your checkout and index stay unchanged.",
+            p.action == .sync
+              ? "Sync can fast-forward or dry-run and publish local commits. Use Fetch step by step to approve each change."
+              : p.action == .pull
+                ? "Fetch and fast-forward a clean checkout only. Nothing will be pushed."
+                : "Refresh the remote branch information. Your checkout and index stay unchanged.",
             systemImage: "arrow.down.circle"
           ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         } else if review.plan == .reconcile {
@@ -630,13 +736,18 @@ struct Tray: View {
       HStack {
         Button("Dismiss") { box.finish(ticket, "Dismissed") }
         Spacer()
+        if p.action == .sync {
+          Button("Sync") { box.run(ticket, approved: review, sync: true) }.buttonStyle(
+            .borderedProminent)
+        }
         Button(p.action.button(review.plan)) {
           box.run(ticket, approved: review)
         }.buttonStyle(.borderedProminent).tint(
           p.action == .commit ? Color(red: 0.01, green: 0.44, blue: 0.43) : .indigo)
       }
     } else if box.busy {
-      Text("Working with Git…").foregroundStyle(.secondary)
+      Text(box.syncProgress.isEmpty ? "Working with Git…" : box.syncProgress).foregroundStyle(
+        .secondary)
     } else {
       HStack {
         Button("Dismiss") { box.finish(ticket, "Dismissed") }
