@@ -13,7 +13,7 @@ struct Carry: Codable, Equatable {
 extension Repository {
   private var manager: FileManager { .default }
 
-  private func metadataDirectory() throws -> URL {
+  func metadataDirectory() throws -> URL {
     let dir = URL(fileURLWithPath: try line(["rev-parse", "--absolute-git-dir"]))
       .resolvingSymlinksInPath()
     guard dir.path.hasPrefix(boundary.path + "/") else {
@@ -44,7 +44,7 @@ extension Repository {
     return value
   }
 
-  private func checkout(_ from: String, _ to: String, index: String, dry: Bool) throws {
+  func checkout(_ from: String, _ to: String, index: String, dry: Bool) throws {
     try git(
       ["-c", "submodule.recurse=false", "read-tree", "--no-recurse-submodules", "-m", "-u"]
         + (dry ? ["--dry-run"] : []) + [from, to], index: index)
@@ -110,7 +110,7 @@ extension Repository {
       statusHash: Carry.hash(Data(status.utf8)))
   }
 
-  private func stagingArea() throws -> URL {
+  func stagingArea() throws -> URL {
     let dir = try metadataDirectory().appendingPathComponent("inbox-" + UUID().uuidString)
     try manager.createDirectory(
       at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

@@ -67,9 +67,15 @@ with tempfile.TemporaryDirectory(prefix="batch-test-",dir=Path(".build").resolve
     git("commit","-qm","Add bundled edit")
     packed=inbox.submit(SimpleNamespace(command="review",primary=source,branch=None,from_clone=repo,
         include=[],thread="Calendar",title="Packaged change",description="Test import",shared=False))
+    inbox.QUEUE = root/"matching"
+    (source/"packaged").write_text("packaged text")
+    match = inbox.submit(SimpleNamespace(command="review",primary=source,branch=None,from_clone=repo,
+        include=[],thread="Calendar",title="Match edits",description="Test exact match",shared=False))
     repo=inbox.ROOT/"primary"
     sp.run([binary],cwd=root,env=env,check=True)
 
+    assert inbox.decision(match.stem,False).startswith("Merged into main")
+    inbox.QUEUE = root/"packaged"
     assert inbox.decision(packed.stem,False).startswith("Saved local branch")
     inbox.QUEUE=root/"reviews"
     assert inbox.decision(req.stem,False).startswith("Merged into main")

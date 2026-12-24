@@ -421,7 +421,7 @@ struct Tray: View {
       HStack {
         Image(systemName: "tray.full.fill").foregroundStyle(.teal)
         Text("Git Inbox").font(.title3.bold())
-        Text("0.7").font(.caption).foregroundStyle(.secondary)
+        Text("0.8").font(.caption).foregroundStyle(.secondary)
         Spacer()
         if box.busy {
           ProgressView().controlSize(.small)

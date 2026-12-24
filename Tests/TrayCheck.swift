@@ -181,6 +181,9 @@ import SwiftUI
       diff: component.diff, canRemove: false, fastForward: true)
     demo.mergePlan = MergePlan(item: bundled, branches: [plan], history: "Test", pins: [])
     try render("bundle-review", box: demo)
+    demo.mergePlan?.matching = MatchingEdits(
+      commit: "379aa78cb3", fileCount: 255, remaining: "+example")
+    try render("matching-review", box: demo)
     demo.closeThread(bundled)
     let dry = Proposal(
       repo: "ratmath", branch: "main", head: String(repeating: "a", count: 40), message: "",

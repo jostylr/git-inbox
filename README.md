@@ -1,6 +1,6 @@
 # Git Inbox
 
-Git Inbox 0.7 is a Mac menu bar app for reviewing commits, fetching, merging and publishing. It watches `~/ai-repos/tmp/git-inbox/` and `/tmp/git-inbox-<username>/` every three seconds for JSON requests. The red count on the left shows threads needing attention. The yellow count on the right shows Git requests, including one per branch review group. Zero counts are gray and both disappear when idle. The app accepts no shell commands and only reads incoming requests while idle. Choosing a repository checks its local branch. Review single operations or approve one group of component dry runs or pushes at a time.
+Git Inbox 0.8 is a Mac menu bar app for reviewing commits, fetching, merging and publishing. It watches `~/ai-repos/tmp/git-inbox/` and `/tmp/git-inbox-<username>/` every three seconds for JSON requests. The red count on the left shows threads needing attention. The yellow count on the right shows Git requests, including one per branch review group. Zero counts are gray and both disappear when idle. The app accepts no shell commands and only reads incoming requests while idle. Choosing a repository checks its local branch. Review single operations or approve one group of component dry runs or pushes at a time.
 
 ## Open the app
 
@@ -28,7 +28,7 @@ The setup applies to local sessions that can read those paths. For another machi
 
 ## Review local branches
 
-Quit any earlier version before opening 0.7. The copy icon in the header copies a short instruction to paste into a session. [THREADS.md](THREADS.md) includes the commands for creating a review, grouping repositories and sending or resolving a notice. Each session needs access to the scripts and queues on the same Mac. Git Inbox cannot observe other conversations automatically or give them Git permissions.
+Quit any earlier version before opening 0.8. The copy icon in the header copies a short instruction to paste into a session. [THREADS.md](THREADS.md) includes the commands for creating a review, grouping repositories and sending or resolving a notice. Each session needs access to the scripts and queues on the same Mac. Git Inbox cannot observe other conversations automatically or give them Git permissions.
 
 1. In **Git requests**, inspect the thread and repository names before choosing **Review branches…**. Git may run helpers configured in those repositories. Check the description, branch names and commit list. Click a commit for its patch or **Files changed** for the combined effect of that branch on local main. Automatic submodule updates are listed under the primary. **Preview HISTORY.md** shows the entry that will be appended.
 2. Choose **Merge into main** or **Merge all into main** to apply the review locally. A clean checkout on the proposed branch switches to main. Optional **Delete merged local branches** runs after the whole group succeeds. Protected names, moved branches and branches checked out elsewhere are kept. Declining a request leaves the repositories untouched.
@@ -43,11 +43,21 @@ A thread that cannot write Git metadata in the original checkout can submit comm
 **Review bundle…** verifies the archive digest and Git prerequisites, builds the preview in a temporary object directory and displays the commit list and patches. A single bundle offers two independent choices.
 
 - **Save as local branch** imports the reviewed commits on a fresh `git-inbox/import-…` branch. It keeps the original checkout on main and leaves its files and staging area alone. The review closes. A subsequent merge needs another review using the new branch.
-- **Merge into main** performs the local merge, including the history entry. Git Inbox leaves the source clone and any branches in it untouched. Groups can mix bundles and local branches.
+- **Merge into main** or **Merge and reconcile matching local edits** performs the local merge, including the history entry. Git Inbox leaves the source clone and any branches in it untouched. Groups can mix bundles and local branches.
 
 Use a target checkout on local main. The app requires a reviewable merge, including common history and no committed merge conflicts, before presenting either choice. Resolve conflicts in the clone first. Single-ref bundles are limited to 128 MiB in total per request. The ordinary diff size limits also apply. Approved imports can leave unreferenced objects if a later step fails. The inbox retains the bundle files alongside their requests and receipts. They contain the actual Git objects, so keep the inbox private. After completion, remove matching request, result and bundle files together if clearing local history. The temporary inbox is unsuitable for long-term storage.
 
 Run `python3 inbox.py ping` or `python3 inbox.py ping --shared` from this folder to check the running version and confirm which queue it can see. A running app normally answers within three seconds when idle.
+
+## Reconcile matching local edits
+
+When the original checkout already contains the work submitted from a clone, reopen the existing review in version 0.8. Look for the file count and the matching commit. **Remaining changes** shows the delta from that snapshot to the submitted tip. **Preview HISTORY.md** shows the additional history entry. **Files changed** still compares against committed main.
+
+Choose **Merge and reconcile matching local edits** to approve the local merge. Git Inbox rechecks the request, index, checkout and incoming objects, then verifies the files again before updating them. A private index starts at the matching revision so only the remaining changes and history need to be applied. Keep the checkout idle. The app verifies the result before advancing main.
+
+This option requires a single branch or bundle based on local main, with main checked out and no staged changes. The entire set of project files and executable flags must match one of the latest 64 incoming first-parent commits. The comparison covers new and deleted files and incoming paths that Git ignores locally. Unrelated ignored build artifacts are left alone. Extra non-ignored files, symlinks, nested submodules, hidden or split indexes and large comparisons can prevent a match. For a bundle, **Save as local branch** remains available when edits need separate handling.
+
+The decision receipt records the recovery directory inside the target's Git metadata. It contains the original index, a binary patch and recovery instructions. A local ref under `refs/git-inbox/backups/` keeps the exact matching commit reachable. If an update fails, inspect the checkout and recovery directory before retrying. The app never pushes these backups.
 
 ## Thread notices
 
@@ -74,7 +84,7 @@ The helper groups 2–64 distinct component destinations by exact dry-run ticket
 
 ## Sync a repository
 
-Choose **Sync a repository…** in the menu bar and select the root folder of a trusted repository under `~/ai-repos`. You can also ask an assistant to queue a sync. Quit any earlier version and open the new app once after upgrading. Check that the tray shows 0.7.
+Choose **Sync a repository…** in the menu bar and select the root folder of a trusted repository under `~/ai-repos`. You can also ask an assistant to queue a sync. Quit any earlier version and open the new app once after upgrading. Check that the tray shows 0.8.
 
 1. Choose **Review** and check the branch and destination. **Fetch from GitHub** updates only the matching `origin` tracking branch. It downloads no submodules or tags, performs no pruning and leaves the checkout and index in place. The receipt shows the number of commits ahead and behind.
 2. If new commits are available, review the incoming commits and their combined diff. A clean branch can fast-forward or merge. Conflicting committed changes stop the review and show the paths. If the branch can fast-forward but has local edits, **Update and keep my edits** previews how the staged and unstaged changes will look after the update.

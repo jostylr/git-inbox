@@ -98,5 +98,18 @@ import Foundation
       throw Issue(packages.error)
     }
     print("PASS approved bundle save through the menu model")
+    let matched = Inbox(queue: root.appendingPathComponent("matching"))
+    guard let t = matched.requests.first else { throw Issue("Missing matching review") }
+    matched.openThread(t)
+    while matched.busy { try await Task.sleep(nanoseconds: 25_000_000) }
+    guard let review = matched.mergePlan, review.matching != nil else {
+      throw Issue("Expected match. " + matched.error)
+    }
+    matched.openThread(t, approval: review, reconcile: true)
+    while matched.busy { try await Task.sleep(nanoseconds: 25_000_000) }
+    guard matched.gitCount == 0, matched.notice.contains("Reconciled") else {
+      throw Issue(matched.error)
+    }
+    print("PASS matching bundle approval, backup and receipt in app model")
   }
 }

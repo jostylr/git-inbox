@@ -24,6 +24,7 @@ struct MergePlan: Equatable {
   let branches: [BranchPlan]
   let history: String
   let pins: [Pin]
+  var matching: MatchingEdits? = nil
   var primary: BranchPlan { branches.last! }
   var count: Int { branches.reduce(0) { $0 + $1.commits.count } }
 }
@@ -232,7 +233,10 @@ struct LocalMerge {
       }
       pins.append(Pin(path: path, index: i, previous: sha))
     }
-    return MergePlan(item: item, branches: list, history: entry(item, list), pins: pins)
+    // A failed optional comparison must not prevent saving a bundle as a branch.
+    let match = list.count == 1 ? try? r.matchingEdits(p) : nil
+    return MergePlan(
+      item: item, branches: list, history: entry(item, list), pins: pins, matching: match)
   }
 
   func recordTree(_ r: Repository, _ plan: MergePlan, _ heads: [String]) throws -> String {
@@ -301,11 +305,39 @@ struct LocalMerge {
     return "Saved local branch " + s.importName + " in " + s.repo + ". Main and checkout unchanged."
   }
 
-  func apply(_ reviewed: MergePlan, deleteBranches: Bool, progress: (String) -> Void = { _ in })
+  func apply(
+    _ reviewed: MergePlan, deleteBranches: Bool, reconcile: Bool = false,
+    progress: (String) -> Void = { _ in }
+  )
     throws -> String
   {
     let fresh = try plan(reviewed.item)
     guard fresh == reviewed else { throw Issue("Review changed. Reopen the request.") }
+    if reconcile {
+      guard fresh.branches.count == 1, let match = fresh.matching else {
+        throw Issue("No exact match for the local edits. Reopen the review.")
+      }
+      let b = fresh.primary
+      let r = try repo(b.spec)
+      try snapshot(fresh.item)
+      try b.preview?.install(into: r)
+      progress("Preparing a backup of " + match.short + "…")
+      let result = try prepare(fresh)[0]
+      let backup = try r.installMatching(b, match, result: result) {
+        try snapshot(fresh.item)
+        guard try refs(r, b.spec) == b.checkout else { throw Issue("The checkout changed.") }
+      }
+      var message =
+        "Merged into main · " + b.id + " " + result.prefix(10) + "\nReconciled " + match.short
+        + " · Backup: " + backup
+      if deleteBranches && b.canRemove {
+        do {
+          try remove(b, result)
+          message += "\nDeleted local branch · " + b.spec.branch
+        } catch { message += "\nKept local branch · " + b.spec.branch }
+      }
+      return message
+    }
     for b in fresh.branches {
       do { try clean(repo(b.spec)) } catch {
         throw Issue(b.id + " · " + error.localizedDescription)

@@ -26,7 +26,9 @@ extension Inbox {
     } catch { self.error = error.localizedDescription }
     refresh()
   }
-  func openThread(_ item: ThreadItem, approval: MergePlan? = nil, saveOnly: Bool = false) {
+  func openThread(
+    _ item: ThreadItem, approval: MergePlan? = nil, saveOnly: Bool = false, reconcile: Bool = false
+  ) {
     guard !busy, item.message.kind != .notify,
       approval == nil || (approval == mergePlan && approval?.item == item)
     else { return }
@@ -47,7 +49,8 @@ extension Inbox {
           let service = LocalMerge()
           if let approval {
             if saveOnly { return (nil, try service.saveBranch(approval)) }
-            let text = try service.apply(approval, deleteBranches: remove) { text in
+            let text = try service.apply(approval, deleteBranches: remove, reconcile: reconcile) {
+              text in
               Task { @MainActor in
                 if self.busy && self.threadItem == item { self.threadProgress = text }
               }
@@ -226,7 +229,28 @@ struct ThreadPanel: View {
               branch(b, plan: plan)
             }
           }.padding(.trailing, 6)
-        }.frame(height: 285)
+        }.frame(height: plan.matching == nil ? 285 : 218)
+        if let match = plan.matching {
+          VStack(alignment: .leading, spacing: 5) {
+            HStack {
+              Label(
+                "\(match.fileCount) files match commit \(match.short)",
+                systemImage: "checkmark.shield.fill"
+              ).font(.headline).foregroundStyle(.teal)
+              Spacer()
+              Button("Remaining changes") {
+                box.diffTitle = "From local files to the submitted tip"
+                box.threadDiff =
+                  match.remaining.isEmpty
+                  ? "All submitted files already match. Only the history entry remains."
+                  : match.remaining
+              }
+            }
+            Text(
+              "Git Inbox will back up the matching files and index before applying the remaining changes."
+            ).font(.callout).fixedSize(horizontal: false, vertical: true)
+          }.padding(10).background(Color.teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+        }
         Label(
           "Merge locally into main and append HISTORY.md in " + plan.primary.id + ". No push.",
           systemImage: "doc.badge.plus"
@@ -253,9 +277,15 @@ struct ThreadPanel: View {
             Toggle("Delete merged local branches (\(n))", isOn: $box.deleteSources).toggleStyle(
               .checkbox)
           }
-          Button(plan.branches.count > 1 ? "Merge all into main" : "Merge into main") {
-            box.openThread(item, approval: plan)
-          }.buttonStyle(.borderedProminent).tint(.teal)
+          if plan.matching != nil {
+            Button("Merge and reconcile matching local edits") {
+              box.openThread(item, approval: plan, reconcile: true)
+            }.buttonStyle(.borderedProminent).tint(.teal)
+          } else {
+            Button(plan.branches.count > 1 ? "Merge all into main" : "Merge into main") {
+              box.openThread(item, approval: plan)
+            }.buttonStyle(.borderedProminent).tint(.teal)
+          }
         }
       } else {
         ScrollView {
