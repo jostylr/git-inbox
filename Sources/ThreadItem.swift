@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 struct BranchSpec: Codable, Equatable {
@@ -19,6 +20,7 @@ struct ThreadRequest: Codable, Equatable {
   let kind: Kind
   let thread, title, text, date: String
   let members: [BranchSpec]
+  var supersedes: String? = nil
   func validate() throws {
     func plain(_ s: String, _ n: Int, _ multiline: Bool = false) -> Bool {
       !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && s.utf8.count <= n
@@ -31,6 +33,11 @@ struct ThreadRequest: Codable, Equatable {
     guard plain(thread, 180), plain(title, 200), plain(text, 16000, true), plain(date, 20),
       ISO8601DateFormatter().date(from: date) != nil, date.hasSuffix("Z")
     else { throw Issue("Invalid request metadata.") }
+    if let prior = supersedes {
+      guard kind != .notify, UUID(uuidString: prior)?.uuidString.lowercased() == prior else {
+        throw Issue("Invalid previous review ID.")
+      }
+    }
     if kind == .notify {
       guard members.isEmpty, ["input", "access"].contains(title) else {
         throw Issue("Invalid notification.")
@@ -92,10 +99,36 @@ struct ThreadItem: Equatable, Identifiable {
     let data = try bytes(url, 131072)
     let m = try JSONDecoder().decode(ThreadRequest.self, from: data)
     try m.validate()
+    if let prior = m.supersedes {
+      // The old receipt is the last step in publishing a replacement. Never
+      // offer both reviews for approval, even if the helper was interrupted.
+      let old = url.deletingLastPathComponent().appendingPathComponent(prior + ".inbox")
+      if FileManager.default.fileExists(atPath: old.path) {
+        let receipt = try JSONDecoder().decode(
+          Reply.self, from: bytes(old.appendingPathExtension("result"), 65535))
+        let hash = SHA256.hash(data: try bytes(old, 131072)).map { String(format: "%02x", $0) }.joined()
+        guard receipt.digest == hash,
+          receipt.result == "Superseded by " + url.deletingPathExtension().lastPathComponent
+        else { throw Issue("Incomplete review replacement.") }
+      }
+    }
     return Self(
       url: url, message: m,
       digest: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
   }
+  // Match the helper's flock. Hold through all Git effects and the receipt.
+  // Merely viewing a preview leaves the request retractable.
+  func lockDecision() throws -> FileHandle {
+    let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard fd >= 0 else { throw Issue("Cannot open the pending review.") }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+      try? handle.close()
+      throw Issue("This review is being updated. Check its status again.")
+    }
+    return handle
+  }
+
   func finished() throws -> Receipt? {
     guard FileManager.default.fileExists(atPath: reply.path) else { return nil }
     let r = try JSONDecoder().decode(Reply.self, from: Self.bytes(reply, 65535))

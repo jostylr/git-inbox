@@ -177,7 +177,7 @@ import SwiftUI
     precondition(response.hasPrefix("Git Inbox ") && demo.gitCount == 0 && demo.history.isEmpty)
     print("PASS app responds to connectivity probe without queuing Git work")
     func send(_ q: ThreadRequest) throws -> ThreadItem {
-      let url = sample.appendingPathComponent(UUID().uuidString + ".inbox")
+      let url = sample.appendingPathComponent(UUID().uuidString.lowercased() + ".inbox")
       try JSONEncoder().encode(q).write(to: url, options: .atomic)
       return try ThreadItem.read(url)
     }
@@ -237,6 +237,28 @@ import SwiftUI
     demo.closeThread(thread)
     precondition(demo.gitCount == 0 && demo.history.count == 3 && demo.atHome)
     print("PASS thread counts, acknowledgement, resolution, review, decline")
+    let prior = try send(thread.message)
+    demo.refresh()
+    demo.threadItem = prior
+    let locked = try prior.lockDecision()
+    precondition((try? prior.lockDecision()) == nil)
+    try locked.close()
+    let newID = UUID().uuidString.lowercased()
+    let replacementURL = sample.appendingPathComponent(newID + ".inbox")
+    var replacement = prior.message
+    replacement.supersedes = prior.url.deletingPathExtension().lastPathComponent.lowercased()
+    try JSONEncoder().encode(replacement).write(to: replacementURL)
+    precondition((try? ThreadItem.read(replacementURL)) == nil)
+    try prior.respond("Superseded by " + newID)
+    demo.refresh()
+    precondition(demo.atHome && demo.requests.count == 1 && demo.requests.first?.url == replacementURL)
+    try render("superseding-review", box: demo)
+    let active = try ThreadItem.read(replacementURL)
+    demo.threadItem = active
+    try active.respond("Retracted")
+    demo.refresh()
+    precondition(demo.requests.isEmpty && demo.atHome && demo.notice.hasPrefix("Retracted"))
+    print("PASS decision lock, incomplete replacement, superseded preview and retracted review")
     let packaged = BranchSpec(
       repo: "demo/calendar", base: member.base, branch: "main", head: member.head,
       bundle: String(repeating: "e", count: 64))

@@ -1,6 +1,6 @@
 # Git Inbox
 
-Git Inbox 0.11.1 is a macOS menu bar app for reviewing local Git work, syncing a checkout with GitHub and receiving requests from coding assistants. Review a branch or bundle, inspect individual commits and diffs, merge a multi-repository change with its primary last, or ask a thread for more information. The red count shows threads needing attention. The yellow count shows Git requests.
+Git Inbox 0.12 is a macOS menu bar app for reviewing local Git work, syncing a checkout with GitHub and receiving requests from coding assistants. Review a branch or bundle, inspect individual commits and diffs, merge a multi-repository change with its primary last, or ask a thread for more information. The red count shows threads needing attention. The yellow count shows Git requests.
 
 ## Get started
 
@@ -15,7 +15,7 @@ The local build is ad hoc signed for this Mac. Move the app to its final locatio
 
 1. Use **Add folders…** to select one or more trusted parent folders or individual repositories. A parent includes all checkouts below it. Choose non-overlapping folders. Settings are stored in `~/.config/git-inbox/settings.json`. The original 0.9 folder and allowed owners carry over automatically.
 2. For GitHub operations enter your GitHub username and any trusted organization names, separated by commas. An empty list enables local work only. Configure GitHub SSH and verify its host key separately. Use a single matching fetch and push URL such as `git@github.com:example-org/project.git`. Only use trusted repositories, since Git can run their configured helpers.
-3. Optionally select **Install or update Codex instructions**. This adds a managed section to `~/.codex/AGENTS.md` and installs the workflow under `~/.agents/skills/git-inbox`. Unrelated instructions stay intact. The installer recognizes unmodified 0.8 guidance and refuses conflicting customizations. Run setup again if you move the app.
+3. Optionally select **Install or update Codex instructions**. This adds a managed section to `~/.codex/AGENTS.md` and installs the workflow under `~/.agents/skills/git-inbox`. Unrelated instructions stay intact. The installer recognizes unmodified 0.8 and 0.11.1 guidance and refuses conflicting customizations. Run setup again if you move the app.
 4. Save settings. The gear button reopens setup. Run `python3 -B "$D/inbox.py" ping` to verify communication after defining the helper location below. The app must stay open. It installs no login item, background service, Git hooks or global Git settings.
 
 The app checks each folder’s queues every three seconds and shows one combined inbox. The folder name distinguishes same-named repositories. To stop watching a folder, click its minus button and save settings. No repository, ticket or history is deleted. Add the folder again to resume. A grouped review that references a removed folder cannot run.
@@ -43,6 +43,14 @@ D=$(cat "$HOME/.agents/skills/git-inbox/helpers-path")
 ```
 
 To install optional guidance manually, run `python3 -B "$D/Install-Git-Inbox.command"`. Append `--check` to verify an existing installation without writing. For a thread already in progress, ask it to reread `~/.codex/AGENTS.md` and `~/.agents/skills/git-inbox/SKILL.md`. The copy button in the header also provides instructions for a single session. [THREADS.md](THREADS.md) covers reviews, grouping and notifications. Each session needs access to the helpers and queues on the same Mac.
+
+## Withdraw or replace pending reviews
+
+A submitting thread can withdraw a branch or bundle review with `inbox.py retract UUID --reason "Reason"`. To replace it, use `inbox.py supersede UUID TARGET` followed by the usual review options, or add `--supersede UUID` to `review`. Keep the same primary repository and thread label. The original queue holds the replacement even when the first submission used the shared queue. [Examples for threads](THREADS.md#retract-or-supersede-a-review) cover both commands.
+
+**Recent decisions** retains the earlier request’s outcome. A replacement shows the earlier ID and requires its own approval. A preview of a withdrawn request closes on refresh. The app locks the review while applying a decision. The helper refuses a busy or closed review. Neither command changes repositories or removes old bundles. Merges, saved branches and declines stay recorded. Notices still use `resolve`. Git operation tickets such as pushes use **Dismiss**.
+
+The Mac account controls access to these queues. Thread labels help catch mistakes but do not authenticate a sender. Anyone with write access to a queue can affect its pending requests.
 
 ## Review local branches
 

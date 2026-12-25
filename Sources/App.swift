@@ -278,7 +278,11 @@ extension Action {
     if requests != reviews { requests = reviews }
     if let item = threadItem, !requests.contains(item) {
       reset()
-      error = "This review was replaced or closed."
+      if let receipt = results.first(where: { $0.id == item.id }) {
+        notice = receipt.result
+      } else {
+        error = "This review was replaced or closed."
+      }
     }
     var names = Set<RepoLocation>()
     let recent = merged.sorted { $0.0 > $1.0 }.flatMap { $0.1 }.filter { names.insert($0).inserted }
@@ -605,7 +609,7 @@ struct Tray: View {
       HStack {
         Image(systemName: "tray.full.fill").foregroundStyle(.teal)
         Text("Git Inbox").font(.title3.bold())
-        Text("0.11.1").font(.caption).foregroundStyle(.secondary)
+        Text("0.12").font(.caption).foregroundStyle(.secondary)
         Spacer()
         if box.busy {
           ProgressView().controlSize(.small)

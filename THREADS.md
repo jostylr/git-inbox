@@ -6,6 +6,31 @@ Set `D` to the folder containing the Git Inbox helpers. After installing the opt
 
 The helpers choose the queue from the target checkout. For grouped reviews, members can come from different allowed folders. The primary checkout determines the queue. For a connection check or notice, run from the desired folder. Outside all folders the first available folder is used. The status command searches every configured queue.
 
+## Retract or supersede a review
+
+Use Git Inbox 0.12 or newer. Keep the UUID returned by each submission. Check status before revising. Act only on your own submission or the exact request the user identified.
+
+```sh
+python3 -B "$D/inbox.py" status "$old"
+```
+
+For a pending branch or bundle review with new work, replace it in one command. Supply the full review, including every component still required. Reuse the thread label and primary repository. The helper uses the original queue. The alternative syntax is `review TARGET --supersede UUID`.
+
+```sh
+python3 -B "$D/inbox.py" supersede "$old" . --branch work/calendar-keys \
+  --thread "Calendar navigation" --title "Support month and year shortcuts" \
+  -m "Adds year shortcuts to the earlier changes. Keyboard tests pass."
+```
+
+When the request should simply close, retract it. If another request is already pending, check that it covers the intended work first.
+
+```sh
+python3 -B "$D/inbox.py" retract "$old" --thread "Calendar navigation" \
+  --reason "The feature is no longer needed."
+```
+
+Verify the old status and the new UUID if any. A superseded review points to its replacement. Report the IDs to the user. If the review is busy, check again after the operation finishes. A completed decision stays closed. If it merged, compare the actual branches with the proposed work and prepare only the missing changes on current main. Do not reopen a declined review without user direction. Notices use `resolve`. Commit, fetch, sync and push tickets have separate controls.
+
 ## Request incoming updates
 
 Run from the intended checkout. Choose only the command that matches the user's request.

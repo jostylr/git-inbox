@@ -20,6 +20,8 @@ extension Inbox {
   func closeThread(_ item: ThreadItem) {
     guard !busy else { return }
     do {
+      let lock = try item.lockDecision()
+      defer { try? lock.close() }
       try validateThread(item)
       try item.respond(item.message.kind == .notify ? "Acknowledged" : "Declined")
       reset()
@@ -44,6 +46,8 @@ extension Inbox {
         refresh()
       }
       do {
+        let lock = try approval == nil ? nil : item.lockDecision()
+        defer { try? lock?.close() }
         try validateThread(item)
         let root = try folder(for: item.url.deletingLastPathComponent()).root
         let result: (MergePlan?, String?) = try await activity.perform {
@@ -177,6 +181,10 @@ struct ThreadRow: View {
           )
           .font(.caption).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
+        if let old = q.supersedes {
+          Label("Replaces review " + old.prefix(8), systemImage: "arrow.triangle.2.circlepath")
+            .font(.caption.bold()).foregroundStyle(.teal).help(old)
+        }
         Text(verbatim: q.text).lineLimit(2)
       }
       HStack {
@@ -215,6 +223,9 @@ struct ThreadPanel: View {
       Text(verbatim: q.title).font(.title3.bold()).lineLimit(2).textSelection(.enabled)
       Text(verbatim: q.thread + "  ·  " + q.localDate).font(.callout).foregroundStyle(.secondary)
         .lineLimit(2)
+      if let old = q.supersedes {
+        Text("Replaces review " + old).font(.caption).textSelection(.enabled)
+      }
       if box.busy {
         Text(verbatim: box.threadProgress).padding(.vertical, 12)
       } else if let diff = box.threadDiff {

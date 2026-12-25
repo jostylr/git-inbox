@@ -2,7 +2,9 @@
 """Send a local branch review or thread notification to Git Inbox."""
 import argparse
 from datetime import datetime, timezone
+from contextlib import contextmanager
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -142,7 +144,7 @@ def package(target, path, branch, clone, files, owner=None):
         return dict(repo=str(rel), base=base, branch=name, head=tip, bundle=digest)
 
 
-def publish(folder, name, data, files):
+def publish(folder, name, data, files, predecessor=None):
     created = []
     try:
         for digest, payload in files.items():
@@ -150,8 +152,19 @@ def publish(folder, name, data, files):
             put(archive, payload)
             created.append(archive)
         put(folder / name, data)
+        if predecessor:
+            old, digest = predecessor
+            created.append(folder / name)
+            close_review(old, digest, "Superseded by " + Path(name).stem)
     except BaseException:
-        for path in created:
+        # A signal or cleanup error can arrive just after the receipt was linked.
+        # Once it points to this replacement the decision is final.
+        if predecessor and folder / name in created:
+            receipt = old.with_suffix(".inbox.result")
+            if receipt.exists() and json.loads(receipt.read_bytes()) == dict(
+                    digest=digest, result="Superseded by " + Path(name).stem):
+                return
+        for path in reversed(created):
             path.unlink(missing_ok=True)
         raise
 
@@ -185,9 +198,22 @@ def submit(args):
     item = dict(kind="bundle" if files else args.command, thread=clean(args.thread, 180, "thread"),
                 title=title, text=clean(body, 16000, "description", True),
                 date=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), members=members)
+    prior = getattr(args, "supersede", None)
+    if prior is not None:
+        item["supersedes"] = str(uuid.UUID(prior))
     data = json.dumps(item, ensure_ascii=False).encode()
     require(len(data) <= 131072, "Request too large.")
     name = str(uuid.uuid4()) + ".inbox"
+    if prior is not None:
+        # Build the complete replacement before taking the original's decision lock.
+        with pending_review(prior, item["thread"]) as (old, original, digest):
+            require(old.parent in (queue, shared) and
+                    original["members"][-1]["repo"] == members[-1]["repo"],
+                    "Keep the same primary repository and workspace when superseding.")
+            require(not args.shared or old.parent == shared,
+                    "Replacement stays in the original queue. Omit --shared.")
+            publish(old.parent, name, data, files, (old, digest))
+            return old.parent/name
     folder = shared if args.shared else queue
     try:
         publish(folder, name, data, files)
@@ -216,6 +242,38 @@ def lookup(key):
         data = file.read_bytes()
         return file, json.loads(data), hashlib.sha256(data).hexdigest()
     raise ValueError("Request not found in the configured queues.")
+
+
+@contextmanager
+def pending_review(key, thread=None):
+    file, item, digest = lookup(key)
+    require(item["kind"] in ("review", "bundle") and item.get("members"),
+            "Expected a branch or bundle review. Use resolve for notices.")
+    require(thread is None or item["thread"] == thread, "Different thread label.")
+    # Git Inbox takes this same lock from approval through writing its receipt.
+    with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Review is busy. Check its status before retrying.") from None
+        require(os.path.samestat(os.fstat(handle.fileno()), file.lstat()) and
+                hashlib.sha256(handle.read(131073)).hexdigest() == digest, "Request changed.")
+        require(not os.path.lexists(str(file) + ".result"),
+                "Review already closed. Check its status before submitting a new review.")
+        yield file, item, digest
+
+
+def close_review(file, digest, result):
+    require(hashlib.sha256(file.read_bytes()).hexdigest() == digest, "Request changed.")
+    # put links a fully written file without ever replacing an existing decision.
+    put(file.with_suffix(".inbox.result"), json.dumps(dict(digest=digest, result=result)).encode())
+
+
+def retract(key, thread=None, reason=None):
+    result = "Retracted" + (" · " + clean(reason, 500, "reason") if reason is not None else "")
+    with pending_review(key, thread) as (file, _, digest):
+        close_review(file, digest, result)
+    return result
 
 
 def decision(key, resolve):
@@ -262,23 +320,32 @@ def main():
     commands = ap.add_subparsers(dest="command", required=True)
     probe = commands.add_parser("ping", help="check the app and queue without running Git")
     probe.add_argument("--shared", action="store_true")
-    review = commands.add_parser("review", help="Propose merging committed local branches into main")
-    review.add_argument("primary", help="repository root that receives HISTORY.md")
-    review.add_argument("--branch", help="primary feature branch, default current. Use main for a pins-only umbrella")
-    review.add_argument("--include", nargs=2, metavar=("REPO", "BRANCH"), action="append", default=[])
-    source = review.add_mutually_exclusive_group()
-    source.add_argument("--from-clone", help="package a separate clone's current branch or --branch")
-    source.add_argument("--bundle", help="copy an existing single-branch Git bundle")
-    review.add_argument("--include-clone", nargs=2, metavar=("TARGET", "CLONE"), action="append", default=[])
-    review.add_argument("--include-bundle", nargs=2, metavar=("TARGET", "FILE"), action="append", default=[])
-    review.add_argument("--title", required=True)
-    desc = review.add_mutually_exclusive_group(required=True)
-    desc.add_argument("--description", "-m")
-    desc.add_argument("--description-file")
+    cancel = commands.add_parser("retract", help="Withdraw a pending branch or bundle review")
+    cancel.add_argument("id")
+    cancel.add_argument("--thread", help="verify the original thread label")
+    cancel.add_argument("--reason", help="short explanation for history")
+    proposal = commands.add_parser("review", help="Propose merging committed local branches into main")
+    proposal.add_argument("--supersede", metavar="UUID", help="replace a pending review in its queue")
+    replace = commands.add_parser("supersede", help="Replace a pending review with a new one")
+    replace.add_argument("supersede", metavar="UUID", help="pending review to replace")
+    replace.set_defaults(command="review")
+    for review in (proposal, replace):
+        review.add_argument("primary", help="repository root that receives HISTORY.md")
+        review.add_argument("--branch", help="primary feature branch, default current. Use main for a pins-only umbrella")
+        review.add_argument("--include", nargs=2, metavar=("REPO", "BRANCH"), action="append", default=[])
+        source = review.add_mutually_exclusive_group()
+        source.add_argument("--from-clone", help="package a separate clone's current branch or --branch")
+        source.add_argument("--bundle", help="copy an existing single-branch Git bundle")
+        review.add_argument("--include-clone", nargs=2, metavar=("TARGET", "CLONE"), action="append", default=[])
+        review.add_argument("--include-bundle", nargs=2, metavar=("TARGET", "FILE"), action="append", default=[])
+        review.add_argument("--title", required=True)
+        desc = review.add_mutually_exclusive_group(required=True)
+        desc.add_argument("--description", "-m")
+        desc.add_argument("--description-file")
     notice = commands.add_parser("notify", help="Ask for attention without granting permissions")
     notice.add_argument("--kind", choices=["input", "access"], default="input")
     notice.add_argument("message")
-    for command in (review, notice):
+    for command in (proposal, replace, notice):
         command.add_argument("--thread", required=True, help="readable conversation name")
         command.add_argument("--shared", action="store_true")
     for name in ("resolve", "status"):
@@ -287,10 +354,14 @@ def main():
     try:
         if args.command == "ping":
             ping(args.shared)
+        elif args.command == "retract":
+            print(retract(args.id, args.thread, args.reason))
         elif args.command in ("review", "notify"):
             file = submit(args)
             print("Queued", file.stem)
             print(file)
+            if getattr(args, "supersede", None):
+                print("Superseded", args.supersede)
         else:
             print(decision(args.id, args.command == "resolve"))
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as e:
