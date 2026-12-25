@@ -72,6 +72,46 @@ import SwiftUI
         "diff --git a/Sources/Picker.swift b/Sources/Picker.swift\n@@ -1,2 +1,2 @@\n import SwiftUI\n-let label = \"Open\"\n+let label = \"Choose photo\"\n"
     )
     try render("review")
+    inbox.review = nil
+    let demoPush = Proposal(
+      repo: "sample", branch: "main", head: String(repeating: "a", count: 40),
+      message: "", action: .push, files: [])
+    inbox.selected = Ticket(id: ticket.id, proposal: demoPush, url: ticket.url)
+    inbox.busy = true
+    let activity = inbox.activity
+    precondition(!activity.begin(["diff", "private"], repo: "sample"))
+    precondition(activity.begin(["push", "origin", "main"], repo: "sample"))
+    var reader = GitActivity.Reader(activity, stream: 1)
+    reader.feed(Data("ok 1 - reads files\nnot ok 2 - missing path\n".utf8))
+    precondition(activity.snapshot().tests.failed == 1)
+    reader.feed(Data("Running 3 tests using 1 worker\r\n".utf8))
+    for byte in "\u{1b}[32m✓\u{1b}[0m  1 browser.spec.js › opens the café (2s)\n".utf8 {
+      reader.feed(Data([byte]))
+    }
+    reader.feed(Data("  ✓  2 browser.spec.js › switches views (1s)\n".utf8))
+    let live = activity.snapshot()
+    precondition(live.tests.total == 3 && live.tests.completed == 2 && live.tests.failed == 0)
+    precondition(live.output.contains("café") && !live.output.contains("\u{1b}"))
+    try render("live-output")
+    reader.feed(Data("  ✘  3 browser.spec.js › offline (1s)\n".utf8))
+    precondition(activity.snapshot().tests.failed == 1)
+    reader.feed(Data("Writing objects: 10%\rWriting objects: 70%".utf8))
+    precondition(activity.snapshot().output.hasSuffix("70%"))
+    precondition(!activity.snapshot().output.contains("10%"))
+    reader.feed(Data("\n[1/8] another suite\r".utf8))
+    precondition(activity.snapshot().tests.current == 1)
+    reader.feed(Data("[2/8] next test\n".utf8))
+    precondition(activity.snapshot().tests.current == 2 && activity.snapshot().tests.failed == 0)
+    reader.feed(Data(String(repeating: "another line\n", count: 150).utf8))
+    reader.finish()
+    precondition(activity.snapshot().output.split(separator: "\n").count == 120)
+    inbox.busy = false
+    try render("last-output")
+    inbox.busy = true
+    precondition(inbox.activity.snapshot().output.isEmpty)
+    inbox.busy = false
+    print("PASS split UTF-8, ANSI, CR updates, TAP, Playwright and bounded display")
+    inbox.selected = ticket
     inbox.finish(ticket, "Dismissed")
     precondition(inbox.history.count == 1 && inbox.pending.isEmpty)
     inbox.refresh()

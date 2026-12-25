@@ -1,6 +1,6 @@
 # Git Inbox
 
-Git Inbox 0.10 is a macOS menu bar app for reviewing local Git work, syncing a checkout with GitHub and receiving requests from coding assistants. Review a branch or bundle, inspect individual commits and diffs, merge a multi-repository change with its primary last, or ask a thread for more information. The red count shows threads needing attention. The yellow count shows Git requests.
+Git Inbox 0.11 is a macOS menu bar app for reviewing local Git work, syncing a checkout with GitHub and receiving requests from coding assistants. Review a branch or bundle, inspect individual commits and diffs, merge a multi-repository change with its primary last, or ask a thread for more information. The red count shows threads needing attention. The yellow count shows Git requests.
 
 ## Get started
 
@@ -21,6 +21,14 @@ The local build is ad hoc signed for this Mac. Move the app to its final locatio
 The app checks each folder’s queues every three seconds and shows one combined inbox. The folder name distinguishes same-named repositories. To stop watching a folder, click its minus button and save settings. No repository, ticket or history is deleted. Add the folder again to resume. A grouped review that references a removed folder cannot run.
 
 Parent folders use `<folder>/tmp/git-inbox`. Directly selected repositories use `~/.config/git-inbox/queues/<folder ID>` to avoid changing the checkout. Each folder also has a private temporary queue. No Git operations run just because a request appears. For a linked worktree or submodule, choose a parent folder that also covers its Git metadata.
+
+## Follow a running operation
+
+Open the menu while Git is working to see the current command, elapsed time and scrolling output. For a batch, the clock covers the whole operation. **Pause output** freezes the text so you can scroll and copy it while Git continues. **Resume live output** catches up. Afterward, the terminal button in the footer opens **Last Git output**.
+
+During a push, a pre-push hook can run tests before Git transfers anything. Git Inbox recognizes Playwright list and line output, TAP results and Node test checkmarks. It shows counts and the latest test name when available. The bar appears when the runner reports a total. Quiet or buffered hooks may leave only the command and clock changing. Test counts describe the runner’s output. Git’s exit status and the remote verification still determine the push result.
+
+The display keeps the last 120 lines in memory until the next operation or quit. Long lines are shortened. Git Inbox omits internal diffs and command arguments from this display. Hooks can print sensitive text, so check before sharing it. The live log is never added to approval receipts.
 
 ## Command-line helpers
 

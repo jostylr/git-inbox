@@ -27,6 +27,23 @@ with tempfile.TemporaryDirectory(prefix="batch-test-",dir=Path(".build").resolve
         (repo/"sample").write_text(name)
         git("add","sample")
         git("commit","-qm","local edit")
+        if name == "one":
+            hook = repo/".git/hooks/pre-push"
+            hook.write_text("""#!/bin/sh
+echo "Running 2 tests using 1 worker"
+echo "  ✓  1 browser.spec.js:12:3 › draws the sky (2s)" >&2
+# Wait for the UI harness to observe the first result before the push can finish.
+for i in $(seq 1 100); do
+  if test -f .git/observed; then
+    echo "  ✓  2 browser.spec.js:20:3 › opens a tour (1s)"
+    exit 0
+  fi
+  sleep 0.1
+done
+exit 1
+""")
+            hook.chmod(0o755)
+            git("config","core.hooksPath",str(hook.parent))
         ticket=dict(repo="sample/"+name,branch="main",head=git("rev-parse","HEAD"),files=[],message="",
                     action="push-dry-run",guided=False,expectedTarget=dest,expectedBase=base)
         (queue/(str(uuid.uuid4())+".json")).write_text(json.dumps(ticket))

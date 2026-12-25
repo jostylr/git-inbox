@@ -122,6 +122,8 @@ struct Repository {
     _ args: [String], index: String? = nil, accepting: Set<Int32> = [0],
     onStatus: ((Int32) -> Void)? = nil
   ) throws -> String {
+    let activity = GitActivity.current.get()
+    let readable = activity?.begin(args, repo: q.repo) == true
     let process = Process()
     let out = Pipe()
     let err = Pipe()
@@ -153,7 +155,8 @@ struct Repository {
     let stderr = Bytes()
     errors.enter()
     DispatchQueue.global().async {
-      stderr.drain(err.fileHandleForReading)
+      stderr.drain(
+        err.fileHandleForReading, reader: activity.map { GitActivity.Reader($0, stream: 1) })
       errors.leave()
     }
     let exited = DispatchSemaphore(value: 0)
@@ -163,7 +166,9 @@ struct Repository {
       throw error
     }
     let stdout = Bytes()
-    stdout.drain(out.fileHandleForReading)
+    stdout.drain(
+      out.fileHandleForReading,
+      reader: readable ? activity.map { GitActivity.Reader($0, stream: 0) } : nil)
     exited.wait()
     errors.wait()
     onStatus?(process.terminationStatus)
@@ -180,10 +185,14 @@ struct Repository {
   }
   private final class Bytes: @unchecked Sendable {
     var data = Data(), overflow = false
-    func drain(_ file: FileHandle) {
+    func drain(_ file: FileHandle, reader: GitActivity.Reader?) {
+      var reader = reader
+      defer { reader?.finish() }
       while true {
-        let chunk = file.readData(ofLength: 65536)
+        // Return as soon as any bytes arrive, even for small hook writes.
+        let chunk = file.availableData
         if chunk.isEmpty { break }
+        reader?.feed(chunk)
         if data.count + chunk.count <= 4 * 1024 * 1024 {
           data.append(chunk)
         } else {
@@ -346,8 +355,8 @@ struct Repository {
   private func fetch(_ seen: Review) throws -> String {
     // An explicit URL and empty refmap prevent extra configured mappings.
     try git([
-      "fetch", "--no-write-fetch-head", "--no-tags", "--no-prune", "--no-recurse-submodules",
-      "--no-auto-maintenance", "--refmap=", seen.target, remoteRef + ":" + tracking,
+      "fetch", "--progress", "--no-write-fetch-head", "--no-tags", "--no-prune",
+      "--no-recurse-submodules", "--no-auto-maintenance", "--refmap=", seen.target, remoteRef + ":" + tracking,
     ])
     let base = try revision(tracking)
     guard !base.isEmpty else { throw Issue("No matching origin branch was fetched.") }
@@ -562,7 +571,7 @@ struct Repository {
         throw Issue("GitHub changed. Fetch again before pushing.")
       }
       try git([
-        "push", "--no-follow-tags", "--recurse-submodules=no", "origin",
+        "push", "--progress", "--no-follow-tags", "--recurse-submodules=no", "origin",
         source + ":refs/heads/" + q.branch,
       ])
       guard

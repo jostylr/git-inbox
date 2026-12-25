@@ -46,7 +46,7 @@ extension Inbox {
       do {
         try validateThread(item)
         let root = try folder(for: item.url.deletingLastPathComponent()).root
-        let result: (MergePlan?, String?) = try await Task.detached(priority: .userInitiated) {
+        let result: (MergePlan?, String?) = try await activity.perform {
           let service = LocalMerge(root: root)
           if let approval {
             if saveOnly { return (nil, try service.saveBranch(approval)) }
@@ -59,7 +59,7 @@ extension Inbox {
             return (nil, text)
           }
           return (try service.plan(item), nil)
-        }.value
+        }
         if let status = result.1 {
           reset()
           notice = status
@@ -96,7 +96,7 @@ extension Inbox {
       do {
         try validateThread(item)
         let root = try folder(for: item.url.deletingLastPathComponent()).root
-        let patch = try await Task.detached { try LocalMerge(root: root).commitDiff(b, c) }.value
+        let patch = try await activity.perform { try LocalMerge(root: root).commitDiff(b, c) }
         diffTitle = c.short + " · " + c.subject
         threadDiff = patch
       } catch { self.error = error.localizedDescription }
