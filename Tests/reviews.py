@@ -276,3 +276,56 @@ with tempfile.TemporaryDirectory(dir=Path('.build').resolve(),prefix='reviews-')
         assert git(dest,'rev-parse','refs/git-inbox/backups/'+backup.name)==mid
         assert (backup/'matching.patch').stat().st_size>0
     print('PASS later changes and history applied with recoverable original contents and staging',flush=True)
+
+    # The calculator has a gitlink with a populated checkout and no .gitmodules.
+    owner = init('calculator')
+    child = init('calculator/vendor/analytic')
+    pin = git(child, 'rev-parse', 'HEAD')
+    git(owner, 'update-index', '--add', '--cacheinfo', '160000', pin, 'vendor/analytic')
+    git(owner, 'commit', '-qm', 'Pin analytic')
+    parent = git(owner, 'rev-parse', 'HEAD')
+    source = clone_repo(owner)
+    tip = write(source, 'base', 'calculator fix')
+    request = bundle_request(owner, source)
+    (owner/'base').write_text('calculator fix')
+    assert 'EXACT MATCH '+tip+' 1' in run(request, 'preview')
+
+    def refuses_pin(ticket):
+        assert 'EXACT MATCH' not in run(ticket, 'preview')
+        run(ticket, 'reconcile', 'No exact match')
+        assert git(owner, 'rev-parse', 'HEAD') == parent
+        assert (owner/'base').read_text() == 'calculator fix'
+
+    (child/'extra').write_text('untracked')
+    refuses_pin(request)
+    (child/'extra').unlink()
+    (child/'base').write_text('local edits')
+    refuses_pin(request)
+    git(child, 'add', 'base')
+    refuses_pin(request)
+    git(child, 'commit', '-qm', 'Different revision')
+    other = git(child, 'rev-parse', 'HEAD')
+    refuses_pin(request)
+    git(child, 'switch', '-q', '--detach', pin)
+    moved = root/'moved-child'
+    child.rename(moved)
+    refuses_pin(request)
+    child.symlink_to(moved, target_is_directory=True)
+    refuses_pin(request)
+    child.unlink()
+    moved.rename(child)
+    print('PASS dirty, staged, mismatched, missing and symlinked nested checkouts block reconciliation', flush=True)
+
+    git(source, 'update-index', '--cacheinfo', '160000', other, 'vendor/analytic')
+    git(source, 'commit', '-qm', 'Change analytic pin')
+    refuses_pin(bundle_request(owner, source))
+    git(source, 'rm', '-q', '--cached', 'vendor/analytic')
+    git(source, 'commit', '-qm', 'Remove analytic pin')
+    refuses_pin(bundle_request(owner, source))
+    before = (child/'.git/index').read_bytes()
+    assert 'Reconciled '+tip[:10] in run(request, 'reconcile')
+    assert git(owner, 'rev-parse', 'HEAD:vendor/analytic') == git(child, 'rev-parse', 'HEAD') == pin
+    assert (child/'.git/index').read_bytes() == before
+    assert git(owner, 'diff', '--name-only', tip, 'HEAD') == 'HISTORY.md'
+    assert not git(owner, 'status', '--porcelain')
+    print('PASS unchanged gitlink reconciles without rewriting child, changed or removed pin blocked')

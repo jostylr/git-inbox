@@ -260,6 +260,10 @@ struct ThreadPanel: View {
                   : match.remaining
               }
             }
+            if !match.gitlinks.isEmpty {
+              Text("Clean submodules left unchanged · " + match.gitlinks.keys.sorted().joined(separator: ", "))
+                .font(.callout).lineLimit(2).truncationMode(.middle)
+            }
             Text(
               "Git Inbox will back up the matching files and index before applying the remaining changes."
             ).font(.callout).fixedSize(horizontal: false, vertical: true)

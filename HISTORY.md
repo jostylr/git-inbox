@@ -60,3 +60,13 @@ Show a live panel for Git operations, including pre-push tests and grouped pushe
 ### my-helpers/git-inbox · work/live-git-progress (bundle)
 
 - `35a6b5f9c9` Show live Git and hook output, elapsed time and test progress in Git Inbox
+
+## Git Inbox 0.11.1 · Recognize unchanged submodules in matching edits
+
+Requested 2026-12-25T02:28:49Z · Calculator conflict
+
+Allow matching local edits with clean, unchanged submodule checkouts. Verify the pin and checkout before and after reconciliation. Dirty, staged, missing, symlinked and changed checkouts still block the operation. All three suites passed. A read-only preview of the original calculator request matched 90 files and vendor/analytic. A disposable copy merged with only HISTORY.md added relative to the submitted tip. The real calculator review remains separate.
+
+### my-helpers/git-inbox · work/reconcile-unchanged-gitlinks (bundle)
+
+- `ae4abd314b` Reconcile exact local edits with unchanged, clean submodule checkouts
