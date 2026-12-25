@@ -254,7 +254,8 @@ import SwiftUI
     demo.mergePlan = MergePlan(item: bundled, branches: [plan], history: "Test", pins: [])
     try render("bundle-review", box: demo)
     demo.mergePlan?.matching = MatchingEdits(
-      commit: "379aa78cb3", fileCount: 255, remaining: "+example")
+      commit: "379aa78cb3", fileCount: 255, remaining: "+example",
+      gitlinks: ["vendor/analytic": "160000 commit " + member.head])
     try render("matching-review", box: demo)
     demo.closeThread(bundled)
     let merged = try send(thread.message)

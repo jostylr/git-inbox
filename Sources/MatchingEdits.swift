@@ -7,6 +7,7 @@ struct MatchingEdits: Equatable {
   let commit: String
   let fileCount: Int
   let remaining: String
+  var gitlinks: [String: String] = [:]
   var short: String { String(commit.prefix(10)) }
 }
 
@@ -20,8 +21,9 @@ extension Repository {
       let parts = row.split(separator: "\t", maxSplits: 1)
       guard parts.count == 2,
         parts[0].hasPrefix("100644 blob ") || parts[0].hasPrefix("100755 blob ")
+          || parts[0].hasPrefix("160000 commit ")
       else {
-        throw Issue("Matching edits require regular files without symlinks or submodules.")
+        throw Issue("Matching edits require regular files or unchanged submodule pins.")
       }
       let name = String(parts[1])
       guard result.updateValue(String(parts[0]), forKey: name) == nil else {
@@ -31,9 +33,35 @@ extension Repository {
     return result
   }
 
+  private func gitlinks(_ tree: Entries) -> Entries {
+    tree.filter { $0.value.hasPrefix("160000 commit ") }
+  }
+
+  // Check the actual nested checkout, even if .gitmodules is missing or
+  // configured to ignore changes. Do not reuse the bundle's object directory.
+  private func checkGitlink(_ name: String, entry: String) throws {
+    let relative = q.repo == "." ? name : q.repo + "/" + name
+    let pin = String(entry.dropFirst("160000 commit ".count))
+    let child = try Repository(
+      Proposal(repo: relative, branch: "main", head: pin, message: "", action: .fetch, files: []),
+      root: boundary)
+    let metadata = child.path.appendingPathComponent(".git")
+    guard metadata.resolvingSymlinksInPath().path == metadata.path else {
+      throw Issue("Indirect submodule metadata: " + name)
+    }
+    try child.checkLayout()
+    guard try child.line(["rev-parse", "--verify", "HEAD^{commit}"]) == pin,
+      try child.git(["ls-files", "-v", "-z"]).split(separator: "\0").allSatisfy({
+        $0.hasPrefix("H ")
+      }),
+      try child.checkoutStatus().isEmpty
+    else { throw Issue("Submodule has changes or a different revision: " + name) }
+  }
+
   // Hash bytes without Git clean filters or index stat shortcuts. Include every
   // incoming path, even if it is ignored locally (renamed PDFs, for example).
-  private func diskEntries(_ paths: Set<String>) throws -> Entries {
+  private func diskEntries(_ paths: Set<String>, pins: Entries) throws -> Entries {
+    var result = Entries()
     var files = [String]()
     var modes = [String]()
     var folded = Set<String>()
@@ -59,13 +87,20 @@ extension Repository {
         guard errno == ENOENT else { throw Issue("Cannot inspect " + name) }
         continue
       }
+      if let entry = pins[name] {
+        guard info.st_mode & S_IFMT == S_IFDIR else {
+          throw Issue("Expected a submodule checkout: " + name)
+        }
+        try checkGitlink(name, entry: entry)
+        result[name] = entry
+        continue
+      }
       guard info.st_mode & S_IFMT == S_IFREG else {
         throw Issue("Expected a regular file: " + name)
       }
       files.append(name)
       modes.append(info.st_mode & S_IXUSR != 0 ? "100755 blob " : "100644 blob ")
     }
-    var result = Entries()
     for start in stride(from: 0, to: files.count, by: 64) {
       let chunk = files[start..<min(start + 64, files.count)]
       let hashes = try git(["hash-object", "--no-filters", "--"] + chunk).split(separator: "\n")
@@ -102,22 +137,25 @@ extension Repository {
     let candidates = try git([
       "rev-list", "--first-parent", "--max-count=64", s.base + ".." + s.head,
     ])
-    var paths = try pathsToCompare(s).union(entries(s.head).keys)
+    let pins = try gitlinks(entries(s.base))
+    var paths = try pathsToCompare(s)
     var snapshots = [(String, Entries)]()
     var total = 0
     for candidate in candidates.split(separator: "\n").map(String.init) {
       let tree = try entries(candidate)
+      guard gitlinks(tree) == pins else { return nil }
       total += tree.count
       guard total <= 250_000 else { throw Issue("Too many files to compare automatically.") }
       paths.formUnion(tree.keys)
       snapshots.append((candidate, tree))
     }
-    let disk = try diskEntries(paths)
+    let disk = try diskEntries(paths, pins: pins)
     guard let (commit, _) = snapshots.first(where: { $0.1 == disk }),
       try line(["merge-base", s.base, commit]) == s.base
     else { return nil }
     let patch = try git(diff + ["--stat", "--patch", commit, s.head])
-    return MatchingEdits(commit: commit, fileCount: disk.count, remaining: patch)
+    return MatchingEdits(
+      commit: commit, fileCount: disk.count - pins.count, remaining: patch, gitlinks: pins)
   }
 
   // Use Git's two-tree checkout against a disposable index built from the
@@ -192,13 +230,15 @@ extension Repository {
       let before = try entries(match.commit)
       let after = try entries(result)
       let paths = try pathsToCompare(s).union(before.keys).union(after.keys)
-      guard try diskEntries(paths) == before else {
+      guard gitlinks(before) == match.gitlinks, gitlinks(after) == match.gitlinks,
+        try diskEntries(paths, pins: match.gitlinks) == before
+      else {
         throw Issue("Files changed after review. Reopen the request.")
       }
       try stillOriginal()
       try checkout(match.commit, result, index: work, dry: false)
       installed = true
-      guard try diskEntries(paths.union(pathsToCompare(s))) == after else {
+      guard try diskEntries(paths.union(pathsToCompare(s)), pins: match.gitlinks) == after else {
         throw Issue("Unexpected files after checkout.")
       }
       try stillOriginal()

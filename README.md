@@ -1,6 +1,6 @@
 # Git Inbox
 
-Git Inbox 0.11 is a macOS menu bar app for reviewing local Git work, syncing a checkout with GitHub and receiving requests from coding assistants. Review a branch or bundle, inspect individual commits and diffs, merge a multi-repository change with its primary last, or ask a thread for more information. The red count shows threads needing attention. The yellow count shows Git requests.
+Git Inbox 0.11.1 is a macOS menu bar app for reviewing local Git work, syncing a checkout with GitHub and receiving requests from coding assistants. Review a branch or bundle, inspect individual commits and diffs, merge a multi-repository change with its primary last, or ask a thread for more information. The red count shows threads needing attention. The yellow count shows Git requests.
 
 ## Get started
 
@@ -71,7 +71,7 @@ When the original checkout already contains the work submitted from a clone, reo
 
 Choose **Merge and reconcile matching local edits** to approve the local merge. Git Inbox rechecks the request, index, checkout and incoming objects, then verifies the files again before updating them. A private index starts at the matching revision so only the remaining changes and history need to be applied. Keep the checkout idle. The app verifies the result before advancing main.
 
-This option requires a single branch or bundle based on local main, with main checked out and no staged changes. The entire set of project files and executable flags must match one of the latest 64 incoming first-parent commits. The comparison covers new and deleted files and incoming paths that Git ignores locally. Unrelated ignored build artifacts are left alone. Extra non-ignored files, symlinks, nested submodules, hidden or split indexes and large comparisons can prevent a match. For a bundle, **Save as local branch** remains available when edits need separate handling.
+This option requires a single branch or bundle based on local main, with main checked out and no staged changes. The entire set of project files and executable flags must match one of the latest 64 incoming first-parent commits. The comparison covers new and deleted files and incoming paths that Git ignores locally. Unrelated ignored build artifacts are left alone. Git Inbox leaves a nested repository alone when it is checked out cleanly at the same recorded commit in local main and every compared revision. It checks the nested checkout directly, including when its .gitmodules entry is missing. Changed pins, missing or dirty nested checkouts, extra non-ignored files, symlinks, hidden or split indexes and large comparisons can prevent a match. For a bundle, **Save as local branch** remains available when edits need separate handling.
 
 The decision receipt records the recovery directory inside the target's Git metadata. It contains the original index, a binary patch and recovery instructions. A local ref under `refs/git-inbox/backups/` keeps the exact matching commit reachable. If an update fails, inspect the checkout and recovery directory before retrying. The app never pushes these backups.
 
