@@ -234,6 +234,34 @@ import SwiftUI
     demo.threadDiff = component.diff
     demo.diffTitle = "Calendar · changes"
     try render("commit-diff", box: demo)
+    let expanded = ReviewWindow.make(for: demo)
+    precondition(expanded.styleMask.contains([.resizable, .closable]))
+    func diffSize(_ view: NSView) -> NSSize? {
+      if let scroll = view as? NSScrollView, scroll.documentView is NSTextView {
+        return scroll.bounds.size
+      }
+      for child in view.subviews {
+        if let size = diffSize(child) { return size }
+      }
+      return nil
+    }
+    let host = expanded.contentView!
+    func resize(_ width: CGFloat, _ height: CGFloat) -> NSSize {
+      expanded.setContentSize(NSSize(width: width, height: height))
+      host.layoutSubtreeIfNeeded()
+      return diffSize(host) ?? .zero
+    }
+    let small = resize(780, 570)
+    let large = resize(1060, 780)
+    print("Window diff sizes", small, large)
+    precondition(small.width > 640 && large.width > small.width && large.height > small.height)
+    let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+    host.cacheDisplay(in: host.bounds, to: rep)
+    try rep.representation(using: .png, properties: [:])!.write(
+      to: URL(fileURLWithPath: ".build/window-diff.png"))
+    expanded.close()
+    precondition(demo.threadDiff == component.diff && demo.threadItem == thread)
+    print("PASS expanded diff resizes and closing keeps the active review")
     demo.closeThread(thread)
     precondition(demo.gitCount == 0 && demo.history.count == 3 && demo.atHome)
     print("PASS thread counts, acknowledgement, resolution, review, decline")

@@ -215,6 +215,7 @@ struct ThreadRow: View {
 }
 
 struct ThreadPanel: View {
+  @Environment(\.expandedInbox) var expanded
   @ObservedObject var box: Inbox
   let item: ThreadItem
   var body: some View {
@@ -233,7 +234,7 @@ struct ThreadPanel: View {
           Image(systemName: "doc.text").foregroundStyle(.secondary)
           Text(verbatim: box.diffTitle).font(.headline).lineLimit(1).truncationMode(.middle)
         }
-        DiffView(value: diff).frame(height: 362)
+        DiffView(value: diff).reviewHeight(362)
       } else if let plan = box.mergePlan {
         HStack {
           Text(
@@ -254,7 +255,7 @@ struct ThreadPanel: View {
               branch(b, plan: plan)
             }
           }.padding(.trailing, 6)
-        }.frame(height: plan.matching == nil ? 285 : 218)
+        }.reviewHeight(plan.matching == nil ? 285 : 218)
         if let match = plan.matching {
           VStack(alignment: .leading, spacing: 5) {
             HStack {
@@ -320,7 +321,7 @@ struct ThreadPanel: View {
         ScrollView {
           Text(verbatim: q.text).textSelection(.enabled).frame(
             maxWidth: .infinity, alignment: .leading)
-        }.frame(maxHeight: 160)
+        }.frame(maxHeight: expanded ? .infinity : 160)
         HStack {
           Button("Decline") { box.closeThread(item) }
           Spacer()

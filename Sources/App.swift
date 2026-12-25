@@ -601,8 +601,13 @@ private func shellPath(_ path: String) -> String {
 
 struct Tray: View {
   @ObservedObject var box: Inbox
+  var expanded = false
   var body: some View {
-    if box.settingUp { Setup(box: box, draft: box.setupDraft) } else { inboxBody }
+    if box.settingUp {
+      Setup(box: box, draft: box.setupDraft)
+    } else {
+      inboxBody.environment(\.expandedInbox, expanded)
+    }
   }
   var inboxBody: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -644,6 +649,16 @@ struct Tray: View {
           } label: {
             Image(systemName: "arrow.clockwise")
           }.help("Check now")
+        }
+        if expanded {
+          Button { ReviewWindow.close() } label: {
+            Image(systemName: "arrow.down.right.and.arrow.up.left")
+          }.help("Close window and keep Git Inbox running").accessibilityLabel("Close window")
+            .keyboardShortcut("w")
+        } else {
+          Button { ReviewWindow.show(box) } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+          }.help("Open in a larger window").accessibilityLabel("Open in a larger window")
         }
       }
       Divider()
@@ -687,7 +702,7 @@ struct Tray: View {
               Divider()
             }
           }.frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(height: 245)
+        }.reviewHeight(245)
       } else if box.showingAttention {
         if box.alerts.isEmpty {
           Text("No threads need attention.").foregroundStyle(.secondary).padding(.vertical, 18)
@@ -699,7 +714,7 @@ struct Tray: View {
             LazyVStack(spacing: 10) {
               ForEach(box.alerts) { item in ThreadRow(box: box, item: item) }
             }
-          }.frame(height: min(330, CGFloat(box.alerts.count) * 145))
+          }.reviewHeight(min(330, CGFloat(box.alerts.count) * 145))
         }
       } else if box.gitCount == 0 {
         if box.recentMerges.isEmpty {
@@ -757,8 +772,8 @@ struct Tray: View {
               Divider()
             }
           }
-        }.frame(
-          height: min(
+        }.reviewHeight(
+          min(
             box.recentMerges.isEmpty ? 350 : 215,
             CGFloat(box.pending.count) * 132 + CGFloat(box.requests.count) * 190))
       }
@@ -768,6 +783,7 @@ struct Tray: View {
       if box.atHome && !box.showingAttention && !box.recentMerges.isEmpty {
         RecentMerges(box: box)
       }
+      if expanded { Spacer(minLength: 0).layoutPriority(-1) }
       Divider()
       HStack {
         Label("User approval", systemImage: "hand.raised").font(.caption).foregroundStyle(
@@ -790,9 +806,10 @@ struct Tray: View {
         Button("Quit") { NSApp.terminate(nil) }.disabled(box.busy)
       }
     }.padding(16).frame(
-      width: box.selected == nil && box.batchReview == nil && box.activeGroup == nil
+      width: expanded ? nil : box.selected == nil && box.batchReview == nil && box.activeGroup == nil
         && box.threadItem == nil ? 420 : 640
-    ).onAppear { box.refresh() }
+    ).frame(maxWidth: expanded ? .infinity : nil, maxHeight: expanded ? .infinity : nil,
+      alignment: .topLeading).onAppear { box.refresh() }
   }
   @ViewBuilder func title(_ ticket: Ticket) -> some View {
     let p = ticket.proposal
@@ -856,7 +873,7 @@ struct Tray: View {
         value: (p.action == .commit ? p.message + "\n\n" : "") + review.summary + "\n"
           + review.detail
       )
-      .frame(height: 320).clipShape(RoundedRectangle(cornerRadius: 8)).overlay(
+      .reviewHeight(320).clipShape(RoundedRectangle(cornerRadius: 8)).overlay(
         RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
       HStack {
         Button("Dismiss") { box.finish(ticket, "Dismissed") }
@@ -885,8 +902,17 @@ struct Tray: View {
 }
 
 #if !UI_TEST
+  @MainActor final class InboxDelegate: NSObject, NSApplicationDelegate {
+    static let inbox = Inbox()
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+      ReviewWindow.show(Self.inbox)
+      return false
+    }
+  }
+
   @main struct GitInboxApp: App {
-    @StateObject private var inbox = Inbox()
+    @NSApplicationDelegateAdaptor(InboxDelegate.self) private var delegate
+    @ObservedObject private var inbox = InboxDelegate.inbox
     var body: some Scene {
       MenuBarExtra {
         Tray(box: inbox)

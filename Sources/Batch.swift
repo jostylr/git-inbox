@@ -217,8 +217,7 @@ struct BatchPanel: View {
       if let i = box.groupSelection {
         Button("All repositories") { box.groupSelection = nil }
         Text(verbatim: plan.previews[i].target).font(.callout.monospaced())
-        DiffView(value: plan.previews[i].summary + "\n" + plan.previews[i].detail).frame(
-          height: 260)
+        DiffView(value: plan.previews[i].summary + "\n" + plan.previews[i].detail).reviewHeight(260)
       } else {
         ScrollView {
           VStack(alignment: .leading, spacing: 8) {
@@ -241,7 +240,7 @@ struct BatchPanel: View {
               Divider()
             }
           }.padding(.trailing, 6)
-        }.frame(height: min(335, CGFloat(group.count) * 61))
+        }.reviewHeight(min(335, CGFloat(group.count) * 61))
         HStack {
           Text("Stops on the first error.").foregroundStyle(.secondary)
           Spacer()

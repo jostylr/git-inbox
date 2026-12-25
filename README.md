@@ -2,6 +2,8 @@
 
 Git Inbox 0.12 is a macOS menu bar app for reviewing local Git work, syncing a checkout with GitHub and receiving requests from coding assistants. Review a branch or bundle, inspect individual commits and diffs, merge a multi-repository change with its primary last, or ask a thread for more information. The red count shows threads needing attention. The yellow count shows Git requests.
 
+Use **Open in a larger window** (the diagonal arrows in the top right) to inspect the current queue, review, diff or live output in a resizable window. The window remembers its size and position. Both views share one selection and the same operations. Close the window with ⌘W to keep Git Inbox running in the menu bar.
+
 ## Get started
 
 Requires macOS 13 or later, Git at `/usr/bin/git` and Python 3 for the optional helpers. Install current Xcode or the Command Line Tools for the Git and Swift tools. Use a recent Git version with `git merge-tree --write-tree` support. For source builds, run these commands in the source folder.
