@@ -604,7 +604,12 @@ struct Tray: View {
   var expanded = false
   var body: some View {
     if box.settingUp {
-      Setup(box: box, draft: box.setupDraft)
+      if expanded {
+        ScrollView { Setup(box: box, draft: box.setupDraft) }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      } else {
+        Setup(box: box, draft: box.setupDraft)
+      }
     } else {
       inboxBody.environment(\.expandedInbox, expanded)
     }

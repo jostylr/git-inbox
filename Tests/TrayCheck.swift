@@ -259,6 +259,15 @@ import SwiftUI
     host.cacheDisplay(in: host.bounds, to: rep)
     try rep.representation(using: .png, properties: [:])!.write(
       to: URL(fileURLWithPath: ".build/window-diff.png"))
+    for showingSetup in [true, false] {
+      demo.settingUp = showingSetup
+      await Task.yield()
+      host.layoutSubtreeIfNeeded()
+      precondition(host.bounds.size == NSSize(width: 1060, height: 780))
+      precondition(host.subviews.first?.bounds.size == host.bounds.size)
+    }
+    precondition(diffSize(host) == large)
+    print("PASS window keeps its size through settings and back")
     expanded.close()
     precondition(demo.threadDiff == component.diff && demo.threadItem == thread)
     print("PASS expanded diff resizes and closing keeps the active review")

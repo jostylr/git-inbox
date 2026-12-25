@@ -13,10 +13,15 @@ import SwiftUI
       backing: .buffered, defer: false)
     panel.title = "Git Inbox"
     panel.isReleasedWhenClosed = false
-    panel.contentMinSize = NSSize(width: 740, height: 540)
+    // Settings has a compact fixed width. Keep AppKit in charge of the
+    // window frame when switching between the form and a flexible review.
+    let container = panel.contentView!
     let host = NSHostingView(rootView: Tray(box: inbox, expanded: true))
     host.sizingOptions = []
-    panel.contentView = host
+    host.frame = container.bounds
+    host.autoresizingMask = [.width, .height]
+    container.addSubview(host)
+    panel.contentMinSize = NSSize(width: 740, height: 540)
     return panel
   }
 
@@ -25,6 +30,10 @@ import SwiftUI
       let panel = make(for: inbox)
       panel.center()
       panel.setFrameAutosaveName("GitInboxReview")
+      if panel.contentView!.bounds.width < panel.contentMinSize.width {
+        panel.setContentSize(NSSize(width: 1024, height: 740))
+        panel.center()
+      }
       window = panel
     }
     NSApp.activate(ignoringOtherApps: true)
