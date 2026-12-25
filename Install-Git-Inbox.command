@@ -24,9 +24,12 @@ def regular(path):
     return path.read_bytes()
 
 
-# Only the exact shipped 0.8 files qualify for an unattended migration.
+# Only exact previously shipped files qualify for an unattended migration.
 OLD_BLOCK = "a4f3b33348b879f36bdeaf57cea0070e0c9a828b7daff5a595dca89a1a092751"
-OLD_SKILL = "a012d5d0715eea9ce1a218a4ef62a80af87b7b4c7a86cf4579dad363dc943bd8"
+OLD_SKILLS = {
+    "a012d5d0715eea9ce1a218a4ef62a80af87b7b4c7a86cf4579dad363dc943bd8",
+    "becb58b83974b25789608d2459bf9054904a15ad8055190547b13318d77868c3",
+}
 
 
 def replace_file(path, before, data):
@@ -77,7 +80,7 @@ def install(home, check):
     if exists:
         ensure(prior["agents/openai.yaml"] == files["agents/openai.yaml"] and
                (prior["SKILL.md"] == files["SKILL.md"] or
-                hashlib.sha256(prior["SKILL.md"] or b"").hexdigest() == OLD_SKILL),
+                hashlib.sha256(prior["SKILL.md"] or b"").hexdigest() in OLD_SKILLS),
                f"Existing skill differs at {skill}. No files overwritten.")
     if check:
         ensure(exists and before == updated and prior == files, "Git Inbox setup is incomplete.")

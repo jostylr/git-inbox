@@ -177,7 +177,7 @@ import SwiftUI
     precondition(response.hasPrefix("Git Inbox ") && demo.gitCount == 0 && demo.history.isEmpty)
     print("PASS app responds to connectivity probe without queuing Git work")
     func send(_ q: ThreadRequest) throws -> ThreadItem {
-      let url = sample.appendingPathComponent(UUID().uuidString + ".inbox")
+      let url = sample.appendingPathComponent(UUID().uuidString.lowercased() + ".inbox")
       try JSONEncoder().encode(q).write(to: url, options: .atomic)
       return try ThreadItem.read(url)
     }
@@ -234,9 +234,68 @@ import SwiftUI
     demo.threadDiff = component.diff
     demo.diffTitle = "Calendar · changes"
     try render("commit-diff", box: demo)
+    let expanded = ReviewWindow.make(for: demo)
+    precondition(expanded.styleMask.contains([.resizable, .closable]))
+    func diffSize(_ view: NSView) -> NSSize? {
+      if let scroll = view as? NSScrollView, scroll.documentView is NSTextView {
+        return scroll.bounds.size
+      }
+      for child in view.subviews {
+        if let size = diffSize(child) { return size }
+      }
+      return nil
+    }
+    let host = expanded.contentView!
+    func resize(_ width: CGFloat, _ height: CGFloat) -> NSSize {
+      expanded.setContentSize(NSSize(width: width, height: height))
+      host.layoutSubtreeIfNeeded()
+      return diffSize(host) ?? .zero
+    }
+    let small = resize(780, 570)
+    let large = resize(1060, 780)
+    print("Window diff sizes", small, large)
+    precondition(small.width > 640 && large.width > small.width && large.height > small.height)
+    let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+    host.cacheDisplay(in: host.bounds, to: rep)
+    try rep.representation(using: .png, properties: [:])!.write(
+      to: URL(fileURLWithPath: ".build/window-diff.png"))
+    for showingSetup in [true, false] {
+      demo.settingUp = showingSetup
+      await Task.yield()
+      host.layoutSubtreeIfNeeded()
+      precondition(host.bounds.size == NSSize(width: 1060, height: 780))
+      precondition(host.subviews.first?.bounds.size == host.bounds.size)
+    }
+    precondition(diffSize(host) == large)
+    print("PASS window keeps its size through settings and back")
+    expanded.close()
+    precondition(demo.threadDiff == component.diff && demo.threadItem == thread)
+    print("PASS expanded diff resizes and closing keeps the active review")
     demo.closeThread(thread)
     precondition(demo.gitCount == 0 && demo.history.count == 3 && demo.atHome)
     print("PASS thread counts, acknowledgement, resolution, review, decline")
+    let prior = try send(thread.message)
+    demo.refresh()
+    demo.threadItem = prior
+    let locked = try prior.lockDecision()
+    precondition((try? prior.lockDecision()) == nil)
+    try locked.close()
+    let newID = UUID().uuidString.lowercased()
+    let replacementURL = sample.appendingPathComponent(newID + ".inbox")
+    var replacement = prior.message
+    replacement.supersedes = prior.url.deletingPathExtension().lastPathComponent.lowercased()
+    try JSONEncoder().encode(replacement).write(to: replacementURL)
+    precondition((try? ThreadItem.read(replacementURL)) == nil)
+    try prior.respond("Superseded by " + newID)
+    demo.refresh()
+    precondition(demo.atHome && demo.requests.count == 1 && demo.requests.first?.url == replacementURL)
+    try render("superseding-review", box: demo)
+    let active = try ThreadItem.read(replacementURL)
+    demo.threadItem = active
+    try active.respond("Retracted")
+    demo.refresh()
+    precondition(demo.requests.isEmpty && demo.atHome && demo.notice.hasPrefix("Retracted"))
+    print("PASS decision lock, incomplete replacement, superseded preview and retracted review")
     let packaged = BranchSpec(
       repo: "demo/calendar", base: member.base, branch: "main", head: member.head,
       bundle: String(repeating: "e", count: 64))

@@ -1,6 +1,6 @@
 ---
 name: git-inbox
-description: Use Git Inbox on this Mac for local coding work inside the configured repository folder involving authorized commits, read-only Git metadata, branch or bundle reviews, grouped submodule merges, sync or push requests. Also use for Git Inbox status and for thread blockers needing the user's input or access. Skip routine read-only Git inspection.
+description: Use Git Inbox on this Mac for local coding work inside the configured repository folder involving authorized commits, read-only Git metadata, branch or bundle reviews, retracting or superseding pending reviews, grouped submodule merges, sync or push requests. Also use for Git Inbox status and for thread blockers needing the user's input or access. Skip routine read-only Git inspection.
 ---
 
 # Git Inbox
@@ -26,6 +26,14 @@ Use `python3 -B "$D/inbox.py" review TARGET --thread LABEL --title TITLE -m DESC
 - Use `--branch NAME` for a local feature branch. For a separate working copy use `--from-clone COPY`, or `--bundle FILE` for an existing single-ref bundle. A single bundle offers **Save as local branch** when the target checkout has edits. An import does not merge the work.
 - Group related repositories with the primary as TARGET. Add components via `--include REPO BRANCH`, `--include-clone TARGET COPY` or `--include-bundle TARGET FILE`. Use `--branch main` only for a primary receiving history and pointers alone. Git Inbox merges the primary last and writes HISTORY.md there. Check the resulting pointers and each repository after approval. If interrupted, identify completed steps before requeuing.
 - Record the returned UUID. Check `python3 -B "$D/inbox.py" status UUID`. Verify actual branches, commits and remaining edits before reporting completion. Keep publishing separate.
+
+## Update a pending review
+
+Before sending revised work, check the prior UUID with `python3 -B "$D/inbox.py" status UUID`. Manage only this thread's own requests or an exact review the user has asked you to manage. Match the thread, repository and UUID. Never infer ownership from the label alone.
+
+- For a pending revision use `python3 -B "$D/inbox.py" supersede OLD_UUID TARGET --thread LABEL --title TITLE -m DESCRIPTION` with the complete updated review options. Keep the original thread label and primary repository. Include every component still needed. This also works as `review TARGET --supersede OLD_UUID`. Use this instead of queuing duplicate reviews or asking the user to decline the old one.
+- If the review is obsolete without a new submission, use `python3 -B "$D/inbox.py" retract UUID --thread LABEL --reason "REASON"`. When the replacement is already pending, verify it first and name its UUID in the reason.
+- Verify the old status and any new UUID. Report both. If busy or interrupted, check status before retrying. If already merged or saved, inspect the actual refs and submit only outstanding changes based on current main. Respect declines. Neither command undoes completed work or applies to notices, commit tickets, sync or pushes.
 
 ## Sync or publish
 

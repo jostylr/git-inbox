@@ -74,7 +74,7 @@ struct ActivityPanel: View {
           }.padding(10)
         }
         .task(id: output) { proxy.scrollTo("end", anchor: .bottom) }
-      }.frame(height: live ? 170 : 260)
+      }.reviewHeight(live ? 170 : 260)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(.quaternary))
     }
@@ -94,7 +94,7 @@ struct LastOutput: View {
       Image(systemName: "terminal")
     }.help("Last Git output").accessibilityLabel("Last Git output")
       .popover(isPresented: $popover.showing) {
-        ActivityPanel(activity: activity, live: false).padding(16).frame(width: 560)
+        ActivityPanel(activity: activity, live: false).environment(\.expandedInbox, false).padding(16).frame(width: 560)
       }
   }
 }

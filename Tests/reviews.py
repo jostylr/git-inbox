@@ -329,3 +329,42 @@ with tempfile.TemporaryDirectory(dir=Path('.build').resolve(),prefix='reviews-')
     assert git(owner, 'diff', '--name-only', tip, 'HEAD') == 'HISTORY.md'
     assert not git(owner, 'status', '--porcelain')
     print('PASS unchanged gitlink reconciles without rewriting child, changed or removed pin blocked')
+
+    # Replace a real shared grouped bundle, then import it with the Swift review engine.
+    dest = init('manual')
+    child = init('diagrams')
+    source = clone_repo(dest)
+    component = clone_repo(child)
+    write(source, 'draft', 'first')
+    write(component, 'figure', 'first')
+    previous = bundle_request(dest, source, include=[(child, component)])
+    write(source, 'draft', 'final')
+    write(component, 'figure', 'final')
+    spec = SimpleNamespace(command='review', primary=dest, branch=None,
+        include=[], include_clone=[(child,component)], from_clone=source, bundle=None,
+        thread='Draft review', title='Replace draft', description='New copy',
+        shared=False, supersede=previous.stem)
+    updated = inbox.submit(spec)
+    assert updated.parent == previous.parent == inbox.SHARED
+    assert inbox.decision(previous.stem,False) == 'Superseded by '+updated.stem
+    assert len(list(inbox.SHARED.glob(previous.name+'.*.bundle'))) == 2
+    run(previous,'keep','closed')
+    assert 'Replace draft' in run(updated,'preview')
+    run(updated, 'keep')
+    assert (dest/'draft').read_text() == (child/'figure').read_text() == 'final'
+    receipt = inbox.decision(updated.stem,False)
+    assert receipt.startswith('Merged into main')
+    try:
+        inbox.retract(updated.stem)
+    except ValueError as error:
+        assert 'already closed' in str(error)
+    else:
+        raise AssertionError('Merged request was retracted')
+    assert inbox.decision(updated.stem,False) == receipt
+    print('PASS shared grouped replacement keeps its queue and archives, only the new review merges')
+    next_tip = write(source, 'draft', 'withdraw this')
+    ticket = bundle_request(dest, source)
+    inbox.retract(ticket.stem)
+    run(ticket, 'keep', 'closed')
+    assert (dest/'draft').read_text() == 'final'
+    print('PASS retracted bundle stays closed to the Swift merge engine')

@@ -9,3 +9,4 @@ python3 -B Tests/reconcile.py
 python3 -B Tests/queue.py
 python3 -B Tests/group.py
 python3 -B Tests/onboarding.py
+python3 -B Tests/withdraw.py

@@ -70,3 +70,15 @@ Allow matching local edits with clean, unchanged submodule checkouts. Verify the
 ### my-helpers/git-inbox · work/reconcile-unchanged-gitlinks (bundle)
 
 - `ae4abd314b` Reconcile exact local edits with unchanged, clean submodule checkouts
+
+## Git Inbox 0.12 · Replace pending reviews and expand the window
+
+Requested 2026-12-25T16:12:16Z · Git Inbox reviews
+
+Add retract and supersede for pending reviews, protect active approvals and keep receipts linked. Update thread instructions and support upgrades from 0.11.1. The resizable window shares the current selection and live output. This revision keeps the window size when visiting Settings. Core, review and UI tests cover failed and grouped replacements, active decisions, diff resizing and the Settings round trip. App built and signature verified. Completed reviews stay closed.
+
+### my-helpers/git-inbox · work/retract-supersede (bundle)
+
+- `5c49095b35` Support retracting and superseding pending Git Inbox reviews
+- `69d8d8cce5` Open the current review in a resizable Git Inbox window
+- `1512f2e228` Keep the expanded window size when opening settings
