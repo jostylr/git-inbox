@@ -143,7 +143,7 @@ extension Inbox {
           }
           let root = try folder(for: t.url.deletingLastPathComponent()).root
           let reviewed = approved?.previews[i]
-          let result: (Review?, String?) = try await Task.detached(priority: .userInitiated) {
+          let result: (Review?, String?) = try await activity.perform {
             let repo = try Repository(t.proposal, root: root)
             guard t.proposal.action == (group.live ? .push : .dryRun),
               let base = t.proposal.expectedBase, let target = t.proposal.expectedTarget
@@ -159,7 +159,7 @@ extension Inbox {
               throw Issue("Review does not match the proposed destination.")
             }
             return (r, nil)
-          }.value
+          }
           if let review = result.0 { previews.append(review) }
           if let text = result.1 {
             if !group.live

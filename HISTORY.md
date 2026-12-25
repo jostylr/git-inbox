@@ -50,3 +50,13 @@ Approval merges all three commits locally. No GitHub publication or Apple notari
 - `aed3f80f0e` Add one-click sync, workspace setup and portable Git Inbox distribution
 - `0deee44c9f` Watch multiple repository folders and show explicit per-repository sync results
 - `0f711918eb` Show missing Git remotes in red in the sync menu
+
+## Git Inbox 0.11 · Show live Git output, elapsed time and test progress
+
+Requested 2026-12-25T02:17:23Z · Git Inbox progress
+
+Show a live panel for Git operations, including pre-push tests and grouped pushes. Pause the display to read output or open the last 120 lines after completion. Playwright, TAP and Node test counts depend on runner output. All three test suites passed, including a local push that waited for the first test result to be observed. Verified the signed local app build. No changes to approvals or receipts.
+
+### my-helpers/git-inbox · work/live-git-progress (bundle)
+
+- `35a6b5f9c9` Show live Git and hook output, elapsed time and test progress in Git Inbox

@@ -61,7 +61,12 @@ extension Action {
   @Published var history: [Receipt] = []
   @Published var selected: Ticket?
   @Published var review: Review?
-  @Published var busy = false
+  private(set) var activity = GitActivity()
+  @Published var busy = false {
+    didSet {
+      if busy { activity = GitActivity() } else { activity.finish() }
+    }
+  }
   @Published var error = ""
   @Published var notice = ""
   @Published var warning = ""
@@ -407,9 +412,7 @@ extension Action {
         if t.proposal.branch == "main", sync || approved != nil {
           syncFeedback[location] = nil
         }
-        let result: (Review?, SyncOutcome?) = try await Task.detached(
-          priority: .userInitiated
-        ) {
+        let result: (Review?, SyncOutcome?) = try await activity.perform {
           try t.checkPending()
           let repo = try Repository(t.proposal, root: root)
           if sync || (approved != nil && t.proposal.action == .pull) {
@@ -438,7 +441,7 @@ extension Action {
             }
           }
           return (try repo.review(), nil)
-        }.value
+        }
         busy = false
         if let result = result.1 {
           let synced =
@@ -602,7 +605,7 @@ struct Tray: View {
       HStack {
         Image(systemName: "tray.full.fill").foregroundStyle(.teal)
         Text("Git Inbox").font(.title3.bold())
-        Text("0.10").font(.caption).foregroundStyle(.secondary)
+        Text("0.11").font(.caption).foregroundStyle(.secondary)
         Spacer()
         if box.busy {
           ProgressView().controlSize(.small)
@@ -755,6 +758,9 @@ struct Tray: View {
             box.recentMerges.isEmpty ? 350 : 215,
             CGFloat(box.pending.count) * 132 + CGFloat(box.requests.count) * 190))
       }
+      if box.busy {
+        ActivityPanel(activity: box.activity).id(ObjectIdentifier(box.activity))
+      }
       if box.atHome && !box.showingAttention && !box.recentMerges.isEmpty {
         RecentMerges(box: box)
       }
@@ -763,6 +769,9 @@ struct Tray: View {
         Label("User approval", systemImage: "hand.raised").font(.caption).foregroundStyle(
           .secondary)
         Spacer()
+        if !box.busy && box.activity.hasOutput {
+          LastOutput(activity: box.activity)
+        }
         if box.atHome {
           if box.folders.count > 1 {
             Menu("Sync a repository…") {
@@ -858,8 +867,9 @@ struct Tray: View {
           p.action == .commit ? Color(red: 0.01, green: 0.44, blue: 0.43) : .indigo)
       }
     } else if box.busy {
-      Text(box.syncProgress.isEmpty ? "Working with Git…" : box.syncProgress).foregroundStyle(
-        .secondary)
+      if !box.syncProgress.isEmpty {
+        Text(verbatim: box.syncProgress).foregroundStyle(.secondary)
+      }
     } else {
       HStack {
         Button("Dismiss") { box.finish(ticket, "Dismissed") }

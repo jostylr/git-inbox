@@ -11,7 +11,15 @@ import Foundation
     func run(_ plan: BatchReview? = nil) async throws {
       guard let g = box.groups.first else { throw Issue("Missing group: " + box.warning) }
       box.startGroup(g, approved: plan)
-      while box.busy { try await Task.sleep(nanoseconds: 50_000_000) }
+      while box.busy {
+        let state = box.activity.snapshot()
+        if state.tests.completed == 1 && state.elapsed != "0:00" {
+          precondition(state.command == "git push" && state.tests.total == 2)
+          precondition(state.output.contains("draws the sky"))
+          try Data().write(to: root.appendingPathComponent("repos/sample/one/.git/observed"))
+        }
+        try await Task.sleep(nanoseconds: 50_000_000)
+      }
     }
     func review() async throws -> BatchReview {
       try await run()
@@ -65,6 +73,10 @@ import Foundation
       ])
       precondition(remote.hasPrefix(t.proposal.head))
     }
+    let output = box.activity.snapshot()
+    precondition(output.output.contains("opens a tour") && output.tests.total == nil)
+    precondition(box.history.allSatisfy { !$0.result.contains("draws the sky") })
+    print("PASS live pre-push output, elapsed time, per-repo test counts and unchanged receipts")
     print("PASS three local fixture pushes and receipts")
     // Exercise the same async paths used by the review, commit and merge buttons.
     let branches = Inbox(queue: root.appendingPathComponent("reviews"))
